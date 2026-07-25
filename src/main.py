@@ -29,6 +29,7 @@ from config.config import load_config
 from agent_loop.core.client import create_client
 from agent_loop.core.context import build_system_prompt
 from agent_loop.core.loop import agent_loop
+from agent_loop.core.skills import scan_skills, list_skills, get_skill_count
 from agent_loop.hooks.manager import register_hook, trigger_hooks
 from agent_loop.hooks.builtin import (
     context_inject_hook,
@@ -45,6 +46,8 @@ from agent_loop.tools.write import WriteTool
 from agent_loop.tools.edit import EditTool
 from agent_loop.tools.glob import GlobTool
 from agent_loop.tools.plan import PlanTool
+from agent_loop.tools.task import TaskTool
+from agent_loop.tools.skill import LoadSkillTool
 
 
 def main():
@@ -53,8 +56,13 @@ def main():
     # 创建 LLM 客户端
     client = create_client(base_url=config.base_url, api_key=config.api_key)
 
-    # 构建 system prompt（模板来自 config.json，运行时注入 workspace）
-    system = build_system_prompt(config.system_prompt, str(config.cwd))
+    # ── 扫描项目级技能 ──
+    skills_dir = config.cwd.parent / "skills"
+    scan_skills(skills_dir)
+    skill_catalog = list_skills()
+
+    # 构建 system prompt（模板 + skill catalog）
+    system = build_system_prompt(config.system_prompt, str(config.cwd), skill_catalog)
 
     # ── 注册 6 个 hook ──
     register_hook("UserPromptSubmit", context_inject_hook)
@@ -73,11 +81,20 @@ def main():
     registry.register(EditTool(workspace=workspace))
     registry.register(GlobTool(workspace=workspace))
     registry.register(PlanTool(workspace=workspace))
+    registry.register(TaskTool(
+        client=client,
+        model=config.model,
+        system=build_system_prompt(config.sub_system_prompt, str(workspace)),
+        workspace=workspace,
+        max_tokens=config.max_tokens,
+    ))
+    registry.register(LoadSkillTool())
 
     print("mini-cc: Agent Loop")
-    print(f"  model : {config.model}")
-    print(f"  cwd   : {config.cwd}")
-    print(f"  tools : {len(registry.get_definitions())} registered")
+    print(f"  model  : {config.model}")
+    print(f"  cwd    : {config.cwd}")
+    print(f"  tools  : {len(registry.get_definitions())} registered")
+    print(f"  skills : {get_skill_count()} loaded")
     print("输入问题，回车发送。输入 q 退出。\n")
 
     history = []

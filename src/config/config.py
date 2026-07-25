@@ -22,6 +22,16 @@ def _load_json() -> dict:
     return {}
 
 
+def _prompt(value: str | list[str]) -> str:
+    """将字符串或字符串数组统一为 prompt 文本。
+
+    数组时用 \\n 拼接，方便 config.json 中逐条编辑。
+    """
+    if isinstance(value, list):
+        return "\n".join(value)
+    return value
+
+
 @dataclass
 class Config:
     """mini-cc 运行配置。
@@ -46,13 +56,20 @@ class Config:
         default_factory=lambda: _load_json().get("max_tokens", 8000)
     )
     system_prompt: str = field(
-        default_factory=lambda: _load_json().get(
+        default_factory=lambda: _prompt(_load_json().get(
             "system_prompt",
             "You are a coding agent at {cwd}. Use tools to solve tasks. Act, don't explain.",
-        )
+        ))
     )
     blocked_write_paths: list[str] = field(
         default_factory=lambda: _load_json().get("blocked_write_paths", [])
+    )
+    sub_system_prompt: str = field(
+        default_factory=lambda: _prompt(_load_json().get(
+            "sub_system_prompt",
+            "You are a subagent at {workspace}. Complete the assigned task, "
+            "then return a concise summary.",
+        ))
     )
 
     # ── 工作区路径（默认：项目根目录/workspace） ──
