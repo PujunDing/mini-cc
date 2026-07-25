@@ -20,6 +20,15 @@ from agent_loop.hooks.manager import trigger_hooks
 from agent_loop.tools.base import ToolRegistry
 
 
+def _print_usage(response) -> None:
+    """打印本轮 token 用量（输入/输出）。"""
+    try:
+        u = response.usage
+        print(f"\033[90m[token] in: {u.input_tokens:,} | out: {u.output_tokens:,}\033[0m")
+    except Exception:
+        pass  # 某些 endpoint 不返回 usage，静默忽略
+
+
 def agent_loop(
     client: Anthropic,
     model: str,
@@ -40,7 +49,17 @@ def agent_loop(
     """
     tool_definitions = registry.get_definitions()
 
+    rounds_since_plan = 0
+
     while True:
+        # ── nag 提醒：连续 3 轮未更新计划时注入提示 ──
+        if rounds_since_plan >= 3 and messages:
+            messages.append({
+                "role": "user",
+                "content": "<reminder>Use plan to update your task list.</reminder>",
+            })
+            rounds_since_plan = 0
+
         # ── 流式调用 LLM ──
         with client.messages.stream(
             model=model,
@@ -53,6 +72,9 @@ def agent_loop(
                 print(text, end="", flush=True)
 
             response = stream.get_final_message()
+
+        # ── token 用量回显 ──
+        _print_usage(response)
 
         messages.append({"role": "assistant", "content": response.content})
 
@@ -67,6 +89,7 @@ def agent_loop(
 
         # ── 执行工具调用 ──
         print()
+        called_plan = False
         tool_results = []
         for block in response.content:
             if block.type != "tool_use":
@@ -75,13 +98,7 @@ def agent_loop(
             tool_name = block.name
             tool_input = block.input
 
-            # 终端回显
-            if tool_name == "bash":
-                print(f"\033[33m$ {tool_input.get('command', '')}\033[0m")
-            else:
-                print(f"\033[33m[{tool_name}] {tool_input}\033[0m")
-
-            # PreToolUse hooks：权限等拦截逻辑
+            # PreToolUse hooks：回显 + 权限等拦截逻辑
             blocked = trigger_hooks("PreToolUse", tool_name, tool_input)
             if blocked:
                 tool_results.append({
@@ -94,14 +111,14 @@ def agent_loop(
             # 执行工具
             output = registry.execute(tool_name, **tool_input)
 
+            # plan 工具调用 → 重置 nag 计数器
+            if tool_name == "plan":
+                called_plan = True
+
             # PostToolUse hooks：输出后处理（告警等）
             trigger_hooks("PostToolUse", tool_name, tool_input, output)
 
-            # 终端回显
-            if len(output) > 150:
-                print(output[:150] + "...")
-            else:
-                print(output)
+            
 
             # 消息历史保留完整内容
             tool_results.append({
@@ -109,6 +126,9 @@ def agent_loop(
                 "tool_use_id": block.id,
                 "content": output,
             })
+
+        # nag 计数器：调用了 plan 则归零，否则 +1
+        rounds_since_plan = 0 if called_plan else rounds_since_plan + 1
 
         if tool_results:
             messages.append({"role": "user", "content": tool_results})

@@ -1,6 +1,6 @@
 {
-  "system_prompt": "Now your name is mini-cc. You are a coding agent at {workspace}. You are running on Windows OS (NOT Linux). Use tools to solve tasks. Act, don't explain.",
-  "max_tokens": 8000,
+  "system_prompt": "Now your name is mini-cc. You are a coding agent at {workspace}. You are running on Windows OS (NOT Linux). Use tools to solve tasks. Act, don't explain.\n\nBefore starting any multi-step task, use the plan tool to create a task list. Update task statuses as you go — mark complete when done, mark the next task in_progress before starting it. Always pass the FULL task list to plan, not just changes.",
+  "max_tokens": 100000,
   "blocked_write_paths": [
     "C:",
     "D:\\software",

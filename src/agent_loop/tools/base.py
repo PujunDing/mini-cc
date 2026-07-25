@@ -59,8 +59,9 @@ class ToolRegistry:
     def get_definitions(self) -> list[dict[str, Any]]:
         return [t.to_definition() for t in self._tools.values()]
 
-    def execute(self, name: str, **params) -> str:
-        tool = self._tools.get(name)
+    def execute(self, tool_name: str, **params) -> str:
+        """执行指定工具。第一个参数名为 tool_name 避免与工具自身参数冲突。"""
+        tool = self._tools.get(tool_name)
         if tool is None:
-            return f"Error: Unknown tool '{name}'"
+            return f"Error: Unknown tool '{tool_name}'"
         return tool.execute(**params)

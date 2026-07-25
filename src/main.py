@@ -32,6 +32,7 @@ from agent_loop.core.loop import agent_loop
 from agent_loop.hooks.manager import register_hook, trigger_hooks
 from agent_loop.hooks.builtin import (
     context_inject_hook,
+    display_output_hook,
     log_hook,
     large_output_hook,
     summary_hook,
@@ -43,6 +44,7 @@ from agent_loop.tools.read import ReadTool
 from agent_loop.tools.write import WriteTool
 from agent_loop.tools.edit import EditTool
 from agent_loop.tools.glob import GlobTool
+from agent_loop.tools.plan import PlanTool
 
 
 def main():
@@ -54,10 +56,11 @@ def main():
     # 构建 system prompt（模板来自 config.json，运行时注入 workspace）
     system = build_system_prompt(config.system_prompt, str(config.cwd))
 
-    # ── 注册 5 个 hook ──
+    # ── 注册 6 个 hook ──
     register_hook("UserPromptSubmit", context_inject_hook)
-    register_hook("PreToolUse", permission_hook)     # 先注册的先执行：权限拦截优先
-    register_hook("PreToolUse", log_hook)
+    register_hook("PreToolUse", permission_hook)     # 先注册先执行：权限拦截优先
+    register_hook("PreToolUse", log_hook)            # 终端回显
+    register_hook("PostToolUse", display_output_hook) # 工具输出回显
     register_hook("PostToolUse", large_output_hook)
     register_hook("Stop", summary_hook)
 
@@ -69,6 +72,7 @@ def main():
     registry.register(WriteTool(workspace=workspace))
     registry.register(EditTool(workspace=workspace))
     registry.register(GlobTool(workspace=workspace))
+    registry.register(PlanTool(workspace=workspace))
 
     print("mini-cc: Agent Loop")
     print(f"  model : {config.model}")
