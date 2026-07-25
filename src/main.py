@@ -1,0 +1,110 @@
+#!/usr/bin/env python3
+"""mini-cc CLI 入口。
+
+用法:
+    cd mini-cc/src
+    python main.py
+"""
+
+import os
+import sys
+
+# 将 src/ 自身加入路径，确保绝对导入正常工作
+_src_dir = os.path.dirname(os.path.abspath(__file__))
+if _src_dir not in sys.path:
+    sys.path.insert(0, _src_dir)
+
+# macOS libedit 中文退格修复
+try:
+    import readline
+
+    readline.parse_and_bind("set bind-tty-special-chars off")
+    readline.parse_and_bind("set input-meta on")
+    readline.parse_and_bind("set output-meta on")
+    readline.parse_and_bind("set convert-meta off")
+except ImportError:
+    pass
+
+from config.config import load_config
+from agent_loop.core.client import create_client
+from agent_loop.core.context import build_system_prompt
+from agent_loop.core.loop import agent_loop
+from agent_loop.hooks.manager import register_hook, trigger_hooks
+from agent_loop.hooks.builtin import (
+    context_inject_hook,
+    log_hook,
+    large_output_hook,
+    summary_hook,
+)
+from agent_loop.safety.permissions import permission_hook
+from agent_loop.tools.base import ToolRegistry
+from agent_loop.tools.bash import BashTool
+from agent_loop.tools.read import ReadTool
+from agent_loop.tools.write import WriteTool
+from agent_loop.tools.edit import EditTool
+from agent_loop.tools.glob import GlobTool
+
+
+def main():
+    config = load_config()
+
+    # 创建 LLM 客户端
+    client = create_client(base_url=config.base_url, api_key=config.api_key)
+
+    # 构建 system prompt（模板来自 config.json，运行时注入 workspace）
+    system = build_system_prompt(config.system_prompt, str(config.cwd))
+
+    # ── 注册 5 个 hook ──
+    register_hook("UserPromptSubmit", context_inject_hook)
+    register_hook("PreToolUse", permission_hook)     # 先注册的先执行：权限拦截优先
+    register_hook("PreToolUse", log_hook)
+    register_hook("PostToolUse", large_output_hook)
+    register_hook("Stop", summary_hook)
+
+    # 注册工具
+    workspace = config.cwd
+    registry = ToolRegistry()
+    registry.register(BashTool(workspace=workspace))
+    registry.register(ReadTool(workspace=workspace))
+    registry.register(WriteTool(workspace=workspace))
+    registry.register(EditTool(workspace=workspace))
+    registry.register(GlobTool(workspace=workspace))
+
+    print("mini-cc: Agent Loop")
+    print(f"  model : {config.model}")
+    print(f"  cwd   : {config.cwd}")
+    print(f"  tools : {len(registry.get_definitions())} registered")
+    print("输入问题，回车发送。输入 q 退出。\n")
+
+    history = []
+    try:
+        while True:
+            try:
+                query = input("\033[36mmini-cc >> \033[0m")
+            except (EOFError, KeyboardInterrupt):
+                break
+
+            if query.strip().lower() in ("q", "exit", ""):
+                break
+
+            # UserPromptSubmit hook
+            trigger_hooks("UserPromptSubmit", query)
+
+            # 追加用户消息
+            history.append({"role": "user", "content": query})
+
+            # 启动 agent 循环（文本由 loop 内部流式实时打印）
+            agent_loop(
+                client=client,
+                model=config.model,
+                system=system,
+                messages=history,
+                registry=registry,
+                max_tokens=config.max_tokens,
+            )
+    finally:
+        print("bye.")
+
+
+if __name__ == "__main__":
+    main()

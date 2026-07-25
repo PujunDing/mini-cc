@@ -1,0 +1,12 @@
+[project]
+name = "mini-cc"
+version = "0.1.0"
+description = "A minimal Claude Code in Python"
+requires-python = ">=3.10"
+
+[project.dependencies]
+anthropic = ">=0.40.0"
+python-dotenv = ">=1.0.0"
+
+[project.scripts]
+mini-cc = "main:main"
