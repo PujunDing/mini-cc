@@ -61,6 +61,12 @@ def main():
     scan_skills(skills_dir)
     skill_catalog = list_skills()
 
+    # ── 压缩相关目录（workspace 下） ──
+    transcript_dir = config.cwd / ".transcripts"
+    results_dir = config.cwd / ".task_outputs" / "tool-results"
+    transcript_dir.mkdir(parents=True, exist_ok=True)
+    results_dir.mkdir(parents=True, exist_ok=True)
+
     # 构建 system prompt（模板 + skill catalog）
     system = build_system_prompt(config.system_prompt, str(config.cwd), skill_catalog)
 
@@ -114,7 +120,8 @@ def main():
             # 追加用户消息
             history.append({"role": "user", "content": query})
 
-            # 启动 agent 循环（文本由 loop 内部流式实时打印）
+            # 启动 agent 循环（上下文压缩 + 流式输出）
+            comp = config.compaction
             agent_loop(
                 client=client,
                 model=config.model,
@@ -122,6 +129,13 @@ def main():
                 messages=history,
                 registry=registry,
                 max_tokens=config.max_tokens,
+                transcript_dir=transcript_dir,
+                results_dir=results_dir,
+                context_limit=comp.get("context_limit", 50000),
+                keep_recent=comp.get("keep_recent", 3),
+                persist_threshold=comp.get("persist_threshold", 30000),
+                max_messages=comp.get("max_messages", 50),
+                max_reactive_retries=comp.get("max_reactive_retries", 1),
             )
     finally:
         print("bye.")

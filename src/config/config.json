@@ -18,5 +18,12 @@
     "D:\\software",
     "D:\\Qt",
     "D:\\Program Files"
-  ]
+  ],
+  "compaction": {
+    "context_limit": 50000,
+    "keep_recent": 3,
+    "persist_threshold": 30000,
+    "max_messages": 50,
+    "max_reactive_retries": 1
+  }
 }
