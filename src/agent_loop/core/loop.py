@@ -28,6 +28,12 @@ from agent_loop.core.compact import (
     reactive_compact,
 )
 from agent_loop.core.context import get_system_prompt, register_sections
+from agent_loop.core.recovery import (
+    RecoveryState,
+    is_prompt_too_long_error,
+    retry_delay,
+    with_retry,
+)
 from agent_loop.core.memory import (
     load_memories,
     extract_memories,
@@ -36,6 +42,20 @@ from agent_loop.core.memory import (
 )
 from agent_loop.hooks.manager import trigger_hooks
 from agent_loop.tools.base import ToolRegistry
+
+
+def _do_stream(client, model, system, messages, tools, max_tokens):
+    """执行一次流式 LLM 调用，返回 get_final_message()。"""
+    with client.messages.stream(
+        model=model,
+        system=system,
+        messages=messages,
+        tools=tools,
+        max_tokens=max_tokens,
+    ) as stream:
+        for text in stream.text_stream:
+            print(text, end="", flush=True)
+        return stream.get_final_message()
 
 
 def _print_usage(response) -> None:
@@ -64,6 +84,7 @@ def agent_loop(
     max_reactive_retries: int = 1,
     cache_ttl_seconds: int = 300,
     consolidate_threshold: int = 10,
+    recovery: dict | None = None,
 ):
     """执行 agent 主循环（流式 SSE + 上下文压缩 + 动态 system prompt + 记忆）。
 
@@ -85,11 +106,14 @@ def agent_loop(
         max_reactive_retries: emergency 最大重试次数。
         cache_ttl_seconds: L2 缓存 TTL。
         consolidate_threshold: 记忆合并阈值。
+        recovery: 错误恢复配置 dict。
     """
+    rec = recovery or {}
     tool_definitions = registry.get_definitions()
-
+    state = RecoveryState(model=model)
     rounds_since_plan = 0
     reactive_retries = 0
+    current_max_tokens = max_tokens
 
     while True:
         # ── 动态 system prompt（context 不变时自动缓存） ──
@@ -136,29 +160,62 @@ def agent_loop(
         # 压缩后安全校验：确保无 orphaned tool_use
         request_messages[:] = _sanitize_pairs(request_messages)
 
-        # ── 流式调用 LLM ──
+        # ── 流式调用 LLM（with_retry 处理 429/529，外层处理 prompt_too_long） ──
         try:
-            with client.messages.stream(
-                model=model,
-                system=system,
-                messages=request_messages,
-                tools=tool_definitions,
-                max_tokens=max_tokens,
-            ) as stream:
-                for text in stream.text_stream:
-                    print(text, end="", flush=True)
-                response = stream.get_final_message()
+            response = with_retry(
+                lambda mt=current_max_tokens, mdl=state.current_model: (
+                    _do_stream(client, mdl, system, request_messages, tool_definitions, mt)
+                ),
+                state,
+                max_retries=rec.get("max_retries", 10),
+                base_delay_ms=rec.get("base_delay_ms", 500),
+                max_consecutive_529=rec.get("max_consecutive_529", 3),
+                fallback_model=rec.get("fallback_model", ""),
+            )
             reactive_retries = 0
         except Exception as e:
-            err = str(e).lower()
-            if ("prompt_too_long" in err or "too many tokens" in err or "400" in err) and reactive_retries < max_reactive_retries:
-                print("[reactive compact]")
-                messages[:] = reactive_compact(messages, client, model, transcript_dir, max_tokens=2000)
-                reactive_retries += 1
-                continue
-            raise
+            # Path 2: prompt_too_long → reactive compact (once)
+            if is_prompt_too_long_error(e):
+                if not state.has_attempted_reactive_compact:
+                    print("[reactive compact]")
+                    messages[:] = reactive_compact(messages, client, model, transcript_dir, max_tokens=2000)
+                    state.has_attempted_reactive_compact = True
+                    continue
+                print("  \033[31m[unrecoverable] still too long after compact\033[0m")
+                messages.append({"role": "assistant", "content": [
+                    {"type": "text", "text": "[Error] Context too large."}]})
+                return
+            # Unrecoverable
+            name = type(e).__name__
+            print(f"  \033[31m[unrecoverable] {name}: {str(e)[:100]}\033[0m")
+            messages.append({"role": "assistant", "content": [
+                {"type": "text", "text": f"[Error] {name}"}]})
+            return
 
         _print_usage(response)
+
+        # ── Path 1: max_tokens → 升级或续写 ──
+        if response.stop_reason == "max_tokens":
+            if not state.has_escalated:
+                current_max_tokens = rec.get("escalated_max_tokens", 64000)
+                state.has_escalated = True
+                print(f"  \033[33m[max_tokens] escalating to {current_max_tokens}\033[0m")
+                continue  # 不保存截断输出，直接重试
+            # 64000 仍不够 → continuation
+            messages.append({"role": "assistant", "content": response.content})
+            if state.recovery_count < rec.get("max_recovery_retries", 3):
+                messages.append({
+                    "role": "user",
+                    "content": "Output token limit hit. Resume directly — "
+                               "no apology, no recap. Pick up mid-thought.",
+                })
+                state.recovery_count += 1
+                print(f"  \033[33m[max_tokens] continuation "
+                      f"{state.recovery_count}/{rec.get('max_recovery_retries', 3)}\033[0m")
+                continue
+            print("  \033[31m[max_tokens] recovery limit reached\033[0m")
+            return
+
         messages.append({"role": "assistant", "content": response.content})
 
         # ── 模型结束本轮 → Stop hooks → ③ 提取记忆 → 退出 ──

@@ -162,6 +162,7 @@ def main():
                 max_reactive_retries=comp.get("max_reactive_retries", 1),
                 cache_ttl_seconds=comp.get("cache_ttl_seconds", 300),
                 consolidate_threshold=mem.get("consolidate_threshold", 10),
+                recovery=config.recovery,
             )
     finally:
         print("bye.")

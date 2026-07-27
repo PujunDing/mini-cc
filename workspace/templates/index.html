@@ -1,0 +1,355 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Weather CLI</title>
+<style>
+  :root {
+    --bg: #0f172a;
+    --card: #1e293b;
+    --border: #334155;
+    --text: #e2e8f0;
+    --muted: #94a3b8;
+    --accent: #38bdf8;
+    --accent2: #fb923c;
+    --good: #4ade80;
+    --warn: #fbbf24;
+    --danger: #ef4444;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    font-family: 'Segoe UI', system-ui, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 2rem 1rem;
+  }
+  h1 {
+    font-size: 2rem;
+    margin-bottom: 1.5rem;
+    color: var(--accent);
+  }
+  .search-bar {
+    display: flex;
+    gap: 0.5rem;
+    margin-bottom: 1.5rem;
+    width: 100%;
+    max-width: 500px;
+  }
+  .search-bar input {
+    flex: 1;
+    padding: 0.75rem 1rem;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--card);
+    color: var(--text);
+    font-size: 1rem;
+  }
+  .search-bar input:focus {
+    outline: none;
+    border-color: var(--accent);
+    box-shadow: 0 0 0 2px rgba(56,189,248,0.3);
+  }
+  .search-bar button {
+    padding: 0.75rem 1.25rem;
+    border-radius: 8px;
+    border: none;
+    background: var(--accent);
+    color: #0f172a;
+    font-weight: 600;
+    font-size: 1rem;
+    cursor: pointer;
+    transition: background 0.2s;
+  }
+  .search-bar button:hover { background: #7dd3fc; }
+  .search-bar button:disabled { opacity: 0.5; cursor: not-allowed; }
+
+  /* Tabs */
+  .tabs {
+    display: flex;
+    gap: 0.25rem;
+    margin-bottom: 1rem;
+    background: var(--card);
+    border-radius: 12px;
+    padding: 0.25rem;
+  }
+  .tab-btn {
+    padding: 0.6rem 1.25rem;
+    border: none;
+    background: transparent;
+    color: var(--muted);
+    font-size: 0.95rem;
+    font-weight: 500;
+    border-radius: 10px;
+    cursor: pointer;
+    transition: all 0.2s;
+  }
+  .tab-btn.active { background: var(--accent); color: #0f172a; }
+  .tab-btn:hover:not(.active) { color: var(--text); }
+
+  /* Content */
+  .content {
+    width: 100%;
+    max-width: 650px;
+  }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 1.5rem;
+  }
+  .card h2 { font-size: 1.3rem; margin-bottom: 0.75rem; color: var(--accent2); }
+  .card .row {
+    display: flex;
+    justify-content: space-between;
+    padding: 0.4rem 0;
+    border-bottom: 1px solid var(--border);
+  }
+  .card .row:last-child { border-bottom: none; }
+  .card .label { color: var(--muted); }
+  .card .value { font-weight: 600; }
+  .badge {
+    display: inline-block;
+    padding: 0.15rem 0.6rem;
+    border-radius: 20px;
+    font-size: 0.85rem;
+    font-weight: 600;
+  }
+  .badge.good { background: rgba(74,222,128,0.2); color: var(--good); }
+  .badge.moderate { background: rgba(251,191,36,0.2); color: var(--warn); }
+  .badge.unhealthy { background: rgba(239,68,68,0.2); color: var(--danger); }
+  .badge.hazardous { background: rgba(168,85,247,0.2); color: #a855f7; }
+
+  .loading { text-align: center; color: var(--muted); padding: 2rem; }
+  .loading::after { content: '...'; animation: dots 1.5s steps(4,end) infinite; }
+  @keyframes dots { 0%,20% { content: '.'; } 40% { content: '..'; } 60%,100% { content: '...'; } }
+
+  .error {
+    background: rgba(239,68,68,0.15);
+    border: 1px solid var(--danger);
+    color: var(--danger);
+    padding: 1rem;
+    border-radius: 8px;
+    text-align: center;
+  }
+  .cache-note {
+    font-size: 0.8rem;
+    color: var(--muted);
+    margin-top: 0.5rem;
+    text-align: right;
+  }
+  .city-header {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    margin-bottom: 1rem;
+  }
+  .city-header .temp {
+    font-size: 3rem;
+    font-weight: 700;
+    color: var(--accent);
+    line-height: 1;
+  }
+  .city-header .desc {
+    font-size: 1.1rem;
+    color: var(--muted);
+    text-transform: capitalize;
+  }
+  .forecast-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    gap: 1rem;
+  }
+  .forecast-day {
+    background: rgba(56,189,248,0.08);
+    border-radius: 10px;
+    padding: 1rem;
+    text-align: center;
+  }
+  .forecast-day .date { font-weight: 700; color: var(--accent); margin-bottom: 0.5rem; }
+  .forecast-day .temp-range { font-size: 1.5rem; font-weight: 700; }
+  .forecast-day .temp-range .lo { color: var(--muted); font-weight: 400; }
+  .forecast-day .condition { color: var(--muted); margin-top: 0.25rem; }
+</style>
+</head>
+<body>
+
+<h1>🌤️ Weather CLI</h1>
+
+<div class="search-bar">
+  <input type="text" id="cityInput" placeholder="Enter city name (e.g. Beijing, London)" autofocus>
+  <button id="searchBtn" onclick="search()">Search</button>
+</div>
+
+<div class="tabs">
+  <button class="tab-btn active" onclick="switchTab('weather')">Now</button>
+  <button class="tab-btn" onclick="switchTab('forecast')">Forecast</button>
+  <button class="tab-btn" onclick="switchTab('air')">Air Quality</button>
+  <button class="tab-btn" onclick="switchTab('sun')">Sun</button>
+</div>
+
+<div class="content" id="content">
+  <div class="card">
+    <p style="color:var(--muted); text-align:center; padding:2rem;">
+      Enter a city name above to get started.
+    </p>
+  </div>
+</div>
+
+<script>
+let currentTab = 'weather';
+
+document.getElementById('cityInput').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') search();
+});
+
+function switchTab(tab) {
+  currentTab = tab;
+  document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+  document.querySelector(`[onclick="switchTab('${tab}')"]`).classList.add('active');
+  const city = document.getElementById('cityInput').value.trim();
+  if (city) fetchData(tab, city);
+}
+
+async function search() {
+  const city = document.getElementById('cityInput').value.trim();
+  if (!city) return;
+  fetchData(currentTab, city);
+}
+
+async function fetchData(tab, city) {
+  const content = document.getElementById('content');
+  const btn = document.getElementById('searchBtn');
+  content.innerHTML = '<div class="loading">Loading</div>';
+  btn.disabled = true;
+
+  const endpoints = {
+    weather: `/api/weather/${encodeURIComponent(city)}`,
+    forecast: `/api/forecast/${encodeURIComponent(city)}`,
+    air: `/api/air/${encodeURIComponent(city)}`,
+    sun: `/api/sun/${encodeURIComponent(city)}`,
+  };
+
+  try {
+    const resp = await fetch(endpoints[tab]);
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const data = await resp.json();
+    if (data.error) throw new Error(data.error);
+    content.innerHTML = render(tab, data);
+  } catch (err) {
+    content.innerHTML = `<div class="error">⚠️ ${err.message}</div>`;
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+function render(tab, data) {
+  const cacheNote = data.from_cache
+    ? '<div class="cache-note">📦 served from cache</div>'
+    : '';
+  switch (tab) {
+    case 'weather': return renderWeather(data) + cacheNote;
+    case 'forecast': return renderForecast(data) + cacheNote;
+    case 'air': return renderAir(data) + cacheNote;
+    case 'sun': return renderSun(data) + cacheNote;
+    default: return '';
+  }
+}
+
+function renderWeather(data) {
+  const c = data.current || {};
+  const desc = (c.weatherDesc && c.weatherDesc[0] && c.weatherDesc[0].value) || 'N/A';
+  return `<div class="card">
+    <div class="city-header">
+      <div>
+        <div class="temp">${c.temp_C || '?'}°C</div>
+        <div class="desc">${desc}</div>
+      </div>
+    </div>
+    <h2>Current — ${data.city}</h2>
+    <div class="row"><span class="label">Feels Like</span><span class="value">${c.FeelsLikeC || '?'}°C</span></div>
+    <div class="row"><span class="label">Humidity</span><span class="value">${c.humidity || '?'}%</span></div>
+    <div class="row"><span class="label">Wind</span><span class="value">${c.windspeedKmph || '?'} km/h ${c.winddir16Point || ''}</span></div>
+    <div class="row"><span class="label">Pressure</span><span class="value">${c.pressure || '?'} mb</span></div>
+    <div class="row"><span class="label">Visibility</span><span class="value">${c.visibility || '?'} km</span></div>
+    <div class="row"><span class="label">UV Index</span><span class="value">${c.uvIndex || '?'}</span></div>
+    <div class="row"><span class="label">Cloud Cover</span><span class="value">${c.cloudcover || '?'}%</span></div>
+  </div>`;
+}
+
+function renderForecast(data) {
+  const days = data.forecast || [];
+  let html = `<div class="card"><h2>3-Day Forecast — ${data.city}</h2><div class="forecast-grid">`;
+  days.forEach(d => {
+    const desc = (d.hourly && d.hourly[4] && d.hourly[4].weatherDesc && d.hourly[4].weatherDesc[0] && d.hourly[4].weatherDesc[0].value) || 'N/A';
+    const astro = (d.astronomy && d.astronomy[0]) || {};
+    html += `<div class="forecast-day">
+      <div class="date">${d.date || '?'}</div>
+      <div class="temp-range">${d.maxtempC || '?'}° <span class="lo">${d.mintempC || '?'}°</span></div>
+      <div class="condition">${desc}</div>
+      <div style="margin-top:0.5rem; font-size:0.85rem; color:var(--muted);">
+        🌅 ${astro.sunrise || '?'} &nbsp; 🌇 ${astro.sunset || '?'}
+      </div>
+    </div>`;
+  });
+  html += '</div></div>';
+  return html;
+}
+
+function renderAir(data) {
+  const aq = data.air_quality || {};
+  const aqi = parseFloat(aq.aqi) || 0;
+  let badgeClass = 'good', label = 'Good';
+  if (aqi > 300) { badgeClass = 'hazardous'; label = 'Hazardous'; }
+  else if (aqi > 200) { badgeClass = 'unhealthy'; label = 'Very Unhealthy'; }
+  else if (aqi > 150) { badgeClass = 'unhealthy'; label = 'Unhealthy'; }
+  else if (aqi > 100) { badgeClass = 'moderate'; label = 'Unhealthy for Sensitive'; }
+  else if (aqi > 50) { badgeClass = 'moderate'; label = 'Moderate'; }
+  const iaqi = aq.iaqi || {};
+  const cityName = (aq.city && aq.city.name) || data.city;
+  return `<div class="card">
+    <h2>Air Quality — ${cityName}</h2>
+    <div class="row"><span class="label">AQI</span><span class="value">${aq.aqi || '?'} <span class="badge ${badgeClass}">${label}</span></span></div>
+    <div class="row"><span class="label">PM2.5</span><span class="value">${(iaqi.pm25 && iaqi.pm25.v) || '?'} µg/m³</span></div>
+    <div class="row"><span class="label">PM10</span><span class="value">${(iaqi.pm10 && iaqi.pm10.v) || '?'} µg/m³</span></div>
+    <div class="row"><span class="label">Ozone</span><span class="value">${(iaqi.o3 && iaqi.o3.v) || '?'} µg/m³</span></div>
+    <div class="row"><span class="label">NO₂</span><span class="value">${(iaqi.no2 && iaqi.no2.v) || '?'} µg/m³</span></div>
+    <div class="row"><span class="label">SO₂</span><span class="value">${(iaqi.so2 && iaqi.so2.v) || '?'} µg/m³</span></div>
+    <div class="row"><span class="label">CO</span><span class="value">${(iaqi.co && iaqi.co.v) || '?'} µg/m³</span></div>
+  </div>`;
+}
+
+function renderSun(data) {
+  const loc = data.location || {};
+  const sun = data.sun_times || {};
+  const toLocal = (iso) => {
+    if (!iso) return '?';
+    try {
+      const d = new Date(iso);
+      return d.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    } catch { return iso; }
+  };
+  const fmtDuration = (sec) => {
+    const h = Math.floor(sec / 3600);
+    const m = Math.floor((sec % 3600) / 60);
+    const s = sec % 60;
+    return `${String(h).padStart(2,'0')}h ${String(m).padStart(2,'0')}m ${String(s).padStart(2,'0')}s`;
+  };
+  return `<div class="card">
+    <h2>Sun Times — ${loc.city || data.city}${loc.country ? ', ' + loc.country : ''}</h2>
+    <div class="row"><span class="label">Latitude</span><span class="value">${loc.lat || '?'}</span></div>
+    <div class="row"><span class="label">Longitude</span><span class="value">${loc.lng || '?'}</span></div>
+    <div class="row"><span class="label">Sunrise</span><span class="value">${toLocal(sun.sunrise)}</span></div>
+    <div class="row"><span class="label">Sunset</span><span class="value">${toLocal(sun.sunset)}</span></div>
+    <div class="row"><span class="label">Solar Noon</span><span class="value">${toLocal(sun.solar_noon)}</span></div>
+    <div class="row"><span class="label">Day Length</span><span class="value">${fmtDuration(sun.day_length || 0)}</span></div>
+  </div>`;
+}
+</script>
+
+</body>
+</html>

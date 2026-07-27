@@ -30,5 +30,13 @@
   "memory": {
     "consolidate_threshold": 10,
     "max_select": 5
+  },
+  "recovery": {
+    "escalated_max_tokens": 64000,
+    "max_recovery_retries": 3,
+    "max_retries": 10,
+    "base_delay_ms": 500,
+    "max_consecutive_529": 3,
+    "fallback_model": ""
   }
 }
