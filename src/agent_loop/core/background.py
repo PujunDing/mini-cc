@@ -82,3 +82,8 @@ class BackgroundRunner:
             print(f"  \033[32m[background done] {bg_id}: "
                   f"{task['command'][:40]} ({len(output)} chars)\033[0m")
         return notifications
+
+    def has_pending(self) -> bool:
+        """非破坏性：检查是否有已完成的后台任务等待收集。"""
+        with self._lock:
+            return any(t["status"] == "completed" for t in self.tasks.values())

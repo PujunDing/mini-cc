@@ -74,6 +74,8 @@ def claim_task(task_id: str, tasks_dir: Path, owner: str = "agent") -> str:
     task = load_task(task_id, tasks_dir)
     if task.status != "pending":
         return f"Task {task_id} is {task.status}, cannot claim."
+    if task.owner:
+        return f"Task {task_id} already owned by {task.owner}."
     if not can_start(task_id, tasks_dir):
         deps = [d for d in task.blockedBy
                 if not _task_path(tasks_dir, d).exists()

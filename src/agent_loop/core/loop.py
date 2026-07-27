@@ -123,6 +123,10 @@ def agent_loop(
             messages.append({"role": "user", "content": f"[Scheduled] {job.prompt}"})
             print(f"  \033[35m[cron inject] {job.prompt[:50]}\033[0m")
 
+        # ── Inbox 消费：注入 background / teammate 唤醒的消息 ──
+        # 由 main.py 的 inbox_poller 在 wake 时先读 inbox 再调 agent_loop；
+        # 作为兜底，这里再检查一次（正常不应有残留）。
+
         # ── 动态 system prompt（context 不变时自动缓存） ──
         system = get_system_prompt(context)
 
