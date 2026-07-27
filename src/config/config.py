@@ -83,6 +83,9 @@ class Config:
     background: dict = field(
         default_factory=lambda: _load_json().get("background", {})
     )
+    cron: dict = field(
+        default_factory=lambda: _load_json().get("cron", {})
+    )
 
     # ── 工作区路径（默认：项目根目录/workspace） ──
     # _CONFIG_JSON 位于 src/config/ → parents[2] 为项目根目录

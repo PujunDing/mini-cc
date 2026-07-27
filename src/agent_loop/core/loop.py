@@ -28,6 +28,7 @@ from agent_loop.core.compact import (
     reactive_compact,
 )
 from agent_loop.core.context import get_system_prompt, register_sections
+from agent_loop.core.cron import consume_cron_queue
 from agent_loop.core.recovery import (
     RecoveryState,
     is_prompt_too_long_error,
@@ -117,6 +118,11 @@ def agent_loop(
     current_max_tokens = max_tokens
 
     while True:
+        # ── Cron 队列消费：注入定时触发的消息 ──
+        for job in consume_cron_queue():
+            messages.append({"role": "user", "content": f"[Scheduled] {job.prompt}"})
+            print(f"  \033[35m[cron inject] {job.prompt[:50]}\033[0m")
+
         # ── 动态 system prompt（context 不变时自动缓存） ──
         system = get_system_prompt(context)
 
@@ -219,9 +225,24 @@ def agent_loop(
 
         messages.append({"role": "assistant", "content": response.content})
 
-        # ── 模型结束本轮 → Stop hooks → ③ 提取记忆 → 退出 ──
+        # ── 模型结束本轮 → Stop hooks → 收集后台结果 → 提取记忆 → 退出 ──
         if response.stop_reason != "tool_use":
             print()
+            # 离开前最后一次收集后台结果
+            if background_runner:
+                pending = background_runner.collect()
+                if pending:
+                    notifications = [{"type": "text", "text": n} for n in pending]
+                    messages.append({"role": "user", "content": notifications})
+                    # 还有运行中的任务 → 通知模型，再跑一轮
+                    with background_runner._lock:
+                        running = [bid for bid, t in background_runner.tasks.items()
+                                   if t["status"] == "running"]
+                    if running:
+                        messages.append({"role": "user", "content": (
+                            f"[{len(running)} background task(s) still running: "
+                            f"{', '.join(running)}. Wrap up or wait.]")})
+                        continue
             force = trigger_hooks("Stop", messages)
             if force:
                 messages.append({"role": "user", "content": force})

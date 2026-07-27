@@ -53,6 +53,10 @@ from agent_loop.tools.task_tools import (
     CreateTaskTool, ListTasksTool, GetTaskTool, ClaimTaskTool, CompleteTaskTool,
 )
 from agent_loop.core.background import BackgroundRunner
+from agent_loop.core import cron as cron_module
+from agent_loop.tools.cron_tools import (
+    ScheduleCronTool, ListCronsTool, CancelCronTool,
+)
 
 
 def main():
@@ -128,11 +132,21 @@ def main():
     registry.register(GetTaskTool(tasks_dir=tasks_dir))
     registry.register(ClaimTaskTool(tasks_dir=tasks_dir))
     registry.register(CompleteTaskTool(tasks_dir=tasks_dir))
+    # Cron 工具
+    registry.register(ScheduleCronTool())
+    registry.register(ListCronsTool())
+    registry.register(CancelCronTool())
 
     # 后台任务运行器
     bg_runner = BackgroundRunner(
         slow_keywords=config.background.get("slow_keywords", None)
         if hasattr(config, "background") else None)
+
+    # ── Cron 调度器 ──
+    if config.cron.get("enabled", True):
+        cron_module.load_durable_jobs(config.cwd / ".scheduled_tasks.json")
+        cron_module.start_scheduler()
+        cron_module.start_queue_processor()
 
     print("mini-cc: Agent Loop")
     print(f"  model   : {config.model}")
@@ -142,7 +156,28 @@ def main():
     print(f"  memories: {len(read_memory_index(memory_dir).splitlines()) if memory_index else 0} indexed")
     print("输入问题，回车发送。输入 q 退出。\n")
 
-    history = []
+    history: list[dict] = []
+
+    # Cron queue processor 使用的 agent_loop 包装器（无用户输入，只处理计划任务）
+    def _cron_agent_fn():
+        agent_loop(
+            client=client, model=config.model, context=context,
+            messages=history, registry=registry, max_tokens=config.max_tokens,
+            transcript_dir=transcript_dir, results_dir=results_dir,
+            memory_dir=memory_dir,
+            context_limit=config.compaction.get("context_limit", 50000),
+            keep_recent=config.compaction.get("keep_recent", 3),
+            persist_threshold=config.compaction.get("persist_threshold", 30000),
+            max_messages=config.compaction.get("max_messages", 50),
+            max_reactive_retries=config.compaction.get("max_reactive_retries", 1),
+            cache_ttl_seconds=config.compaction.get("cache_ttl_seconds", 300),
+            consolidate_threshold=config.memory.get("consolidate_threshold", 10),
+            recovery=config.recovery,
+            background_runner=bg_runner,
+        )
+
+    cron_module.set_agent_context(_cron_agent_fn, history)
+
     try:
         while True:
             try:
@@ -159,29 +194,12 @@ def main():
             # 追加用户消息
             history.append({"role": "user", "content": query})
 
-            # 启动 agent 循环（动态 system prompt + 记忆 + 压缩 + 流式）
-            comp = config.compaction
-            mem = config.memory
-            agent_loop(
-                client=client,
-                model=config.model,
-                context=context,
-                messages=history,
-                registry=registry,
-                max_tokens=config.max_tokens,
-                transcript_dir=transcript_dir,
-                results_dir=results_dir,
-                memory_dir=memory_dir,
-                context_limit=comp.get("context_limit", 50000),
-                keep_recent=comp.get("keep_recent", 3),
-                persist_threshold=comp.get("persist_threshold", 30000),
-                max_messages=comp.get("max_messages", 50),
-                max_reactive_retries=comp.get("max_reactive_retries", 1),
-                cache_ttl_seconds=comp.get("cache_ttl_seconds", 300),
-                consolidate_threshold=mem.get("consolidate_threshold", 10),
-                recovery=config.recovery,
-                background_runner=bg_runner,
-            )
+            # 获取 agent_lock（与 cron queue processor 互斥）
+            cron_module._get_agent_lock().acquire()
+            try:
+                _cron_agent_fn()
+            finally:
+                cron_module._get_agent_lock().release()
     finally:
         print("bye.")
 
