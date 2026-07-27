@@ -107,13 +107,22 @@ def snip_compact(messages: list[dict], max_messages: int = 50) -> list[dict]:
 #  L2: micro_compact — 旧 tool_result 替换为占位符
 # ═══════════════════════════════════════════════════════════
 
-def micro_compact(messages: list[dict], keep_recent: int = 3) -> list[dict]:
-    """保留最近 keep_recent 个 tool_result 完整，更早的 >120 字符则替换为占位符。"""
+def micro_compact(messages: list[dict], keep_recent: int = 3, cache_ttl_seconds: int = 300) -> list[dict]:
+    """时间感知压缩：cache TTL 内 + 最后 keep_recent 条保留，过期的替换为占位符。
+
+    双层保护：
+      - cache_ttl_seconds 内的结果无脑保留（模型可能还在用）
+      - 最后 keep_recent 条绝不舍弃（安全底线）
+      - 两个条件之外且 >120 字符的才压缩
+    """
     tool_results = _collect_tool_results(messages)
     if len(tool_results) <= keep_recent:
         return messages
+
+    now = time.time()
     for _, _, block in tool_results[:-keep_recent]:
-        if len(block.get("content", "")) > 120:
+        age = now - block.get("_timestamp", 0)
+        if age > cache_ttl_seconds and len(block.get("content", "")) > 120:
             block["content"] = "[Earlier tool result compacted. Re-run if needed.]"
     return messages
 
@@ -229,6 +238,44 @@ def compact_history(
     return [{"role": "user", "content": f"[Compacted]\n\n{summary}"}]
 
 
+def _sanitize_pairs(messages: list[dict]) -> list[dict]:
+    """确保每条 assistant(tool_use) 后紧跟对应的 user(tool_result)。
+
+    压缩管线可能在不安全的位置截断消息——如果 assistant 消息含 tool_use 但后一条
+    消息不含对应 tool_result，API 会报 400 错误。此函数扫描并移除非法的尾部消息。
+    """
+    i = 0
+    while i < len(messages):
+        msg = messages[i]
+        if msg.get("role") == "assistant":
+            content = msg.get("content")
+            if isinstance(content, list):
+                has_tool_use = any(
+                    (isinstance(b, dict) and b.get("type") == "tool_use")
+                    or (hasattr(b, "type") and b.type == "tool_use")
+                    for b in content
+                )
+                if has_tool_use:
+                    # 下一条消息必须存在且包含 tool_result
+                    if i + 1 >= len(messages):
+                        return messages[:i]
+                    next_msg = messages[i + 1]
+                    next_content = next_msg.get("content")
+                    if isinstance(next_content, list):
+                        has_result = any(
+                            (isinstance(b, dict) and b.get("type") == "tool_result")
+                            or (hasattr(b, "type") and b.type == "tool_result")
+                            for b in next_content
+                        )
+                        if not has_result:
+                            return messages[:i]
+                    else:
+                        # 后一条消息的 content 不是 list（是普通文本）→ 不是 tool_result → 孤儿
+                        return messages[:i]
+        i += 1
+    return messages
+
+
 def reactive_compact(
     messages: list[dict],
     client: Anthropic,
@@ -240,9 +287,21 @@ def reactive_compact(
     tpath = write_transcript(messages, transcript_dir)
     print(f"[reactive compact — transcript saved: {tpath}]")
     tail_start = max(0, len(messages) - 5)
-    if (tail_start > 0 and tail_start < len(messages)
-            and _is_tool_result_message(messages[tail_start])
-            and _message_has_tool_use(messages[tail_start - 1])):
-        tail_start -= 1
+
+    # 向后扩展 tail，直到切割点不会拆散 tool_use ↔ tool_result 配对
+    for _ in range(10):  # 最多退 10 步，防止无限循环
+        if tail_start <= 0:
+            break
+        # 如果 tail 第一个消息是 tool_result，连带它前面的 tool_use 一起保留
+        if _is_tool_result_message(messages[tail_start]):
+            if tail_start > 0 and _message_has_tool_use(messages[tail_start - 1]):
+                tail_start -= 1
+                continue
+        # 如果 tail 第一个消息是 tool_use，它后面有 tool_result 但前面的
+        # summary 是 user role，API 不会报错——但如果 tool_result 被切除
+        # 就会报错。保守起见：把 tool_use 也带进 tail
+        # （tool_use 后面必定紧跟 tool_result，否则原始对话就已非法）
+        break
+
     summary = _summarize(messages[:tail_start], client, model, max_tokens)
     return [{"role": "user", "content": f"[Reactive compact]\n\n{summary}"}] + messages[tail_start:]

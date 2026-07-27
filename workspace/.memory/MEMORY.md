@@ -1,0 +1,3 @@
+- [comprehensive-readme](comprehensive-readme.md) — User preference for a detailed and comprehensive README file
+- [use-plan-for-task-update](use-plan-for-task-update.md) — Reminder to update task list according to the plan
+- [weather-project](weather-project.md) — The current project is a weather-related application

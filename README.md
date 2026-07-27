@@ -131,6 +131,10 @@ mini-cc/
 ### Phase 6 — 测试覆盖 ✅
 - 7 个测试文件，90 项测试全部通过
 
+异常处理三种，第一种是提示词过长，这个在前面的prompt too long 直接reactive compact保留五条然后做激进的压缩。
+第二种429，被限流了，这个就再尝试做retry做指数级退避，换模型一样的限流
+第三种529服务端承受不住，也是指数退让，退让3次就换，更换小模型
+
 ## 参考
 
 - [Claude Code 架构深度分析](https://github.com/Windy3f3f3f3f/how-claude-code-works)

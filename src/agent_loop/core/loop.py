@@ -1,27 +1,38 @@
 """Agent 主循环 —— 整个 mini-cc 的核心。
 
 模式:
-    L3→L1→L2→[L4 check] 压缩管线
+    记忆注入 → L3→L1→L2→[L4 check] 压缩管线
         ↓
     LLM (流式 SSE)
         ↓
     PreToolUse hooks → execute → PostToolUse hooks → loop
+    (end_turn 时提取记忆 + 合并)
 
-所有扩展逻辑（压缩、权限、日志、告警、统计）均通过独立模块注入，
+所有扩展逻辑（记忆、压缩、权限、日志、告警、统计）均通过独立模块注入，
 loop 本身只负责编排调用顺序。
 """
 
+import copy
+import time
 from pathlib import Path
 
 from anthropic import Anthropic
 
 from agent_loop.core.compact import (
+    _sanitize_pairs,
     estimate_size,
     snip_compact,
     micro_compact,
     tool_result_budget,
     compact_history,
     reactive_compact,
+)
+from agent_loop.core.context import get_system_prompt, register_sections
+from agent_loop.core.memory import (
+    load_memories,
+    extract_memories,
+    consolidate_memories,
+    read_memory_index,
 )
 from agent_loop.hooks.manager import trigger_hooks
 from agent_loop.tools.base import ToolRegistry
@@ -39,34 +50,41 @@ def _print_usage(response) -> None:
 def agent_loop(
     client: Anthropic,
     model: str,
-    system: str,
+    context: dict,
     messages: list[dict],
     registry: ToolRegistry,
     max_tokens: int = 8000,
     transcript_dir: Path | None = None,
     results_dir: Path | None = None,
+    memory_dir: Path | None = None,
     context_limit: int = 50000,
     keep_recent: int = 3,
     persist_threshold: int = 30000,
     max_messages: int = 50,
     max_reactive_retries: int = 1,
+    cache_ttl_seconds: int = 300,
+    consolidate_threshold: int = 10,
 ):
-    """执行 agent 主循环（流式 SSE + 上下文压缩）。
+    """执行 agent 主循环（流式 SSE + 上下文压缩 + 动态 system prompt + 记忆）。
 
     Args:
         client: Anthropic 客户端实例。
         model: 模型 ID。
-        system: system prompt 字符串。
+        context: 上下文 dict（workspace/skill_catalog/memory_index 等），
+                 每轮工具执行后更新，system prompt 按需重拼。
         messages: 消息列表（会被原地修改）。
         registry: 工具注册表。
         max_tokens: 每次 LLM 调用的最大输出 token 数。
         transcript_dir: 对话存档目录。
         results_dir: 大工具结果落盘目录。
+        memory_dir: 记忆目录（None 则禁用记忆系统）。
         context_limit: L4 压缩阈值（字符数）。
         keep_recent: L2 保留的最近 tool_result 数。
         persist_threshold: L3 落盘阈值（字符数）。
         max_messages: L1 裁剪阈值（消息条数）。
         max_reactive_retries: emergency 最大重试次数。
+        cache_ttl_seconds: L2 缓存 TTL。
+        consolidate_threshold: 记忆合并阈值。
     """
     tool_definitions = registry.get_definitions()
 
@@ -74,6 +92,9 @@ def agent_loop(
     reactive_retries = 0
 
     while True:
+        # ── 动态 system prompt（context 不变时自动缓存） ──
+        system = get_system_prompt(context)
+
         # ── nag 提醒 ──
         if rounds_since_plan >= 3 and messages:
             messages.append({
@@ -82,30 +103,52 @@ def agent_loop(
             })
             rounds_since_plan = 0
 
-        # ── 上下文压缩管线（便宜优先：L3 → L1 → L2 → [L4]） ──
+        # ① 记忆：压缩前保存完整快照（用于 end_turn 时提取）
+        pre_compress = copy.deepcopy(messages)
+
+        # ── 上下文压缩管线 ──
         if results_dir:
             messages[:] = tool_result_budget(messages, persist_threshold=persist_threshold, results_dir=results_dir)
         messages[:] = snip_compact(messages, max_messages=max_messages)
-        messages[:] = micro_compact(messages, keep_recent=keep_recent)
+        messages[:] = micro_compact(messages, keep_recent=keep_recent, cache_ttl_seconds=cache_ttl_seconds)
 
         if estimate_size(messages) > context_limit:
             print("[auto compact]")
             messages[:] = compact_history(messages, client, model, transcript_dir, max_tokens=2000)
             reactive_retries = 0
 
+        # ② 记忆：加载相关记忆，注入到当前 user message（不修改 messages 本身）
+        request_messages = messages
+        if memory_dir:
+            mem_content = load_memories(messages, memory_dir, client, model)
+            if mem_content and messages:
+                # 找最后一条 user message 注入
+                for i in range(len(messages) - 1, -1, -1):
+                    if messages[i].get("role") == "user":
+                        request_messages = messages.copy()
+                        original = messages[i].get("content", "")
+                        request_messages[i] = {
+                            **messages[i],
+                            "content": mem_content + "\n\n" + str(original),
+                        }
+                        break
+
+        # 压缩后安全校验：确保无 orphaned tool_use
+        request_messages[:] = _sanitize_pairs(request_messages)
+
         # ── 流式调用 LLM ──
         try:
             with client.messages.stream(
                 model=model,
                 system=system,
-                messages=messages,
+                messages=request_messages,
                 tools=tool_definitions,
                 max_tokens=max_tokens,
             ) as stream:
                 for text in stream.text_stream:
                     print(text, end="", flush=True)
                 response = stream.get_final_message()
-            reactive_retries = 0  # 成功则重置
+            reactive_retries = 0
         except Exception as e:
             err = str(e).lower()
             if ("prompt_too_long" in err or "too many tokens" in err or "400" in err) and reactive_retries < max_reactive_retries:
@@ -115,18 +158,20 @@ def agent_loop(
                 continue
             raise
 
-        # ── token 用量回显 ──
         _print_usage(response)
-
         messages.append({"role": "assistant", "content": response.content})
 
-        # ── 模型结束本轮 → Stop hooks → 退出 ──
+        # ── 模型结束本轮 → Stop hooks → ③ 提取记忆 → 退出 ──
         if response.stop_reason != "tool_use":
             print()
             force = trigger_hooks("Stop", messages)
             if force:
                 messages.append({"role": "user", "content": force})
                 continue
+            # ③ 用压缩前快照提取记忆，然后合并
+            if memory_dir:
+                extract_memories(pre_compress, memory_dir, client, model)
+                consolidate_memories(memory_dir, consolidate_threshold, client, model)
             return
 
         # ── 执行工具调用 ──
@@ -140,7 +185,6 @@ def agent_loop(
             tool_name = block.name
             tool_input = block.input
 
-            # compact 工具：立即执行压缩，结束本轮
             if tool_name == "compact":
                 print("\033[35m[compacting...]\033[0m")
                 messages[:] = compact_history(messages, client, model, transcript_dir, max_tokens=2000)
@@ -148,36 +192,39 @@ def agent_loop(
                     "type": "tool_result",
                     "tool_use_id": block.id,
                     "content": "[Compacted. Conversation history has been summarized.]",
+                    "_timestamp": time.time(),
                 })
                 break
 
-            # PreToolUse hooks：回显 + 权限拦截
             blocked = trigger_hooks("PreToolUse", tool_name, tool_input)
             if blocked:
                 tool_results.append({
                     "type": "tool_result",
                     "tool_use_id": block.id,
                     "content": str(blocked),
+                    "_timestamp": time.time(),
                 })
                 continue
 
-            # 执行工具
             output = registry.execute(tool_name, **tool_input)
 
             if tool_name == "plan":
                 called_plan = True
 
-            # PostToolUse hooks：输出回显 + 告警
             trigger_hooks("PostToolUse", tool_name, tool_input, output)
 
             tool_results.append({
                 "type": "tool_result",
                 "tool_use_id": block.id,
                 "content": output,
+                "_timestamp": time.time(),
             })
 
-        # nag 计数器
         rounds_since_plan = 0 if called_plan else rounds_since_plan + 1
+
+        # 更新 context（工具表可能变化）
+        context["tool_count"] = len(registry.get_definitions())
+        context["memory_index"] = read_memory_index(memory_dir) if memory_dir else ""
 
         if tool_results:
             messages.append({"role": "user", "content": tool_results})

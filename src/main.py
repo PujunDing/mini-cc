@@ -27,9 +27,10 @@ except ImportError:
 
 from config.config import load_config
 from agent_loop.core.client import create_client
-from agent_loop.core.context import build_system_prompt
+from agent_loop.core.context import get_system_prompt, register_sections
 from agent_loop.core.loop import agent_loop
 from agent_loop.core.skills import scan_skills, list_skills, get_skill_count
+from agent_loop.core.memory import rebuild_index, read_memory_index
 from agent_loop.hooks.manager import register_hook, trigger_hooks
 from agent_loop.hooks.builtin import (
     context_inject_hook,
@@ -67,8 +68,28 @@ def main():
     transcript_dir.mkdir(parents=True, exist_ok=True)
     results_dir.mkdir(parents=True, exist_ok=True)
 
-    # 构建 system prompt（模板 + skill catalog）
-    system = build_system_prompt(config.system_prompt, str(config.cwd), skill_catalog)
+    # ── 记忆目录 ──
+    memory_dir = config.cwd / ".memory"
+    memory_dir.mkdir(parents=True, exist_ok=True)
+    rebuild_index(memory_dir)
+    memory_index = read_memory_index(memory_dir)
+
+    # ── 注册提示词片段（从 config.json 的模板扩展） ──
+    register_sections({
+        "identity": config.system_prompt.format(workspace=str(config.cwd)),
+        "skills": "Skills available:",
+        "memory": "Memories available:",
+        "plan": "Plan: Use the plan tool for multi-step tasks. Update statuses as you go.",
+        "subagent": "Subagent: Use the task tool for independent subtasks that would clutter context.",
+    })
+
+    # ── 构建初始 context ──
+    context = {
+        "workspace": str(config.cwd),
+        "skill_catalog": skill_catalog if skill_catalog and "(no skills" not in skill_catalog else "",
+        "memory_index": memory_index,
+        "tool_count": 7,  # 将在工具注册后更新
+    }
 
     # ── 注册 6 个 hook ──
     register_hook("UserPromptSubmit", context_inject_hook)
@@ -90,17 +111,18 @@ def main():
     registry.register(TaskTool(
         client=client,
         model=config.model,
-        system=build_system_prompt(config.sub_system_prompt, str(workspace)),
+        system=config.sub_system_prompt.format(workspace=str(workspace)),
         workspace=workspace,
         max_tokens=config.max_tokens,
     ))
     registry.register(LoadSkillTool())
 
     print("mini-cc: Agent Loop")
-    print(f"  model  : {config.model}")
-    print(f"  cwd    : {config.cwd}")
-    print(f"  tools  : {len(registry.get_definitions())} registered")
-    print(f"  skills : {get_skill_count()} loaded")
+    print(f"  model   : {config.model}")
+    print(f"  cwd     : {config.cwd}")
+    print(f"  tools   : {len(registry.get_definitions())} registered")
+    print(f"  skills  : {get_skill_count()} loaded")
+    print(f"  memories: {len(read_memory_index(memory_dir).splitlines()) if memory_index else 0} indexed")
     print("输入问题，回车发送。输入 q 退出。\n")
 
     history = []
@@ -120,22 +142,26 @@ def main():
             # 追加用户消息
             history.append({"role": "user", "content": query})
 
-            # 启动 agent 循环（上下文压缩 + 流式输出）
+            # 启动 agent 循环（动态 system prompt + 记忆 + 压缩 + 流式）
             comp = config.compaction
+            mem = config.memory
             agent_loop(
                 client=client,
                 model=config.model,
-                system=system,
+                context=context,
                 messages=history,
                 registry=registry,
                 max_tokens=config.max_tokens,
                 transcript_dir=transcript_dir,
                 results_dir=results_dir,
+                memory_dir=memory_dir,
                 context_limit=comp.get("context_limit", 50000),
                 keep_recent=comp.get("keep_recent", 3),
                 persist_threshold=comp.get("persist_threshold", 30000),
                 max_messages=comp.get("max_messages", 50),
                 max_reactive_retries=comp.get("max_reactive_retries", 1),
+                cache_ttl_seconds=comp.get("cache_ttl_seconds", 300),
+                consolidate_threshold=mem.get("consolidate_threshold", 10),
             )
     finally:
         print("bye.")

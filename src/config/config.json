@@ -24,6 +24,11 @@
     "keep_recent": 3,
     "persist_threshold": 30000,
     "max_messages": 50,
-    "max_reactive_retries": 1
+    "max_reactive_retries": 2,
+    "cache_ttl_seconds": 300
+  },
+  "memory": {
+    "consolidate_threshold": 10,
+    "max_select": 5
   }
 }

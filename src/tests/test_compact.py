@@ -15,6 +15,7 @@ if _src_dir not in sys.path:
     sys.path.insert(0, _src_dir)
 
 from agent_loop.core.compact import (
+    _sanitize_pairs,
     estimate_size,
     snip_compact,
     micro_compact,
@@ -136,13 +137,38 @@ def test_micro_compact_under_limit():
 
 
 def test_micro_compact_over_limit():
+    """无 _timestamp 的结果 age 极大，全部压缩。"""
     msgs = [_tool_result_msg(f"t{i}", "x" * 200) for i in range(10)]
     result = micro_compact(msgs, keep_recent=2)
-    # 最近 2 个保留完整
     assert "x" * 10 in result[-1]["content"][0]["content"]
     assert "x" * 10 in result[-2]["content"][0]["content"]
-    # 更早的 >120 字符被替换
     assert "compacted" in result[0]["content"][0]["content"].lower()
+
+
+def test_micro_compact_time_aware_preserves_fresh():
+    """带 _timestamp 的新鲜结果保留，过期结果压缩。"""
+    import time
+    now = time.time()
+    msgs = []
+    # 5 个很新的结果（1 秒前）
+    for i in range(5):
+        msg = _tool_result_msg(f"t{i}", "x" * 200)
+        msg["content"][0]["_timestamp"] = now - 1
+        msgs.append(msg)
+    # 5 个很旧的结果（600 秒前，超过 300s TTL）
+    for i in range(5, 10):
+        msg = _tool_result_msg(f"t{i}", "y" * 200)
+        msg["content"][0]["_timestamp"] = now - 600
+        msgs.append(msg)
+
+    result = micro_compact(msgs, keep_recent=2, cache_ttl_seconds=300)
+    # 最后 2 个（keep_recent 保护）保留
+    assert "y" in result[-1]["content"][0]["content"]
+    assert "y" in result[-2]["content"][0]["content"]
+    # 前 5 个虽然不在 keep_recent 内，但在 cache TTL 内 → 保留
+    assert "x" in result[0]["content"][0]["content"]
+    # 中间 3 个（索引 5-7）：过期 + 不在 keep_recent 内 → 压缩
+    assert "compacted" in result[5]["content"][0]["content"].lower()
 
 
 def test_micro_compact_short_not_affected():
@@ -190,6 +216,46 @@ def test_budget_over_limit_persists():
 
 
 # ═══════════════════════════════════════════════════════════
+#  _sanitize_pairs
+# ═══════════════════════════════════════════════════════════
+
+def test_sanitize_valid_messages_unchanged():
+    """正常配对的 messages 不被修改。"""
+    msgs = [
+        _user_msg("hi"),
+        _assistant("m1", tool_uses=[("bash", "t1", {"cmd": "ls"})]),
+        _tool_result_msg("t1", "result"),
+        _user_msg("thanks"),
+    ]
+    result = _sanitize_pairs(msgs)
+    assert len(result) == 4
+
+
+def test_sanitize_orphaned_tool_use_removed():
+    """尾部孤立的 tool_use (无 tool_result) 被切除。"""
+    msgs = [
+        _user_msg("hi"),
+        _assistant("m1", tool_uses=[("bash", "t1", {"cmd": "ls"})]),
+        # 缺少 tool_result → 应该切掉 assistant
+    ]
+    result = _sanitize_pairs(msgs)
+    assert len(result) == 1  # 只剩 "hi"
+    assert result[0]["role"] == "user"
+
+
+def test_sanitize_middle_orphan_removed():
+    """中间有 tool_use 但紧跟的不是 tool_result → 截断。"""
+    msgs = [
+        _user_msg("hi"),
+        _assistant("m1", tool_uses=[("bash", "t1", {"cmd": "ls"})]),
+        _user_msg("not a tool result"),  # 不含 tool_result
+        _user_msg("more stuff"),
+    ]
+    result = _sanitize_pairs(msgs)
+    assert len(result) == 1  # 截断到第一个 user 消息
+
+
+# ═══════════════════════════════════════════════════════════
 #  入口
 # ═══════════════════════════════════════════════════════════
 
@@ -207,11 +273,15 @@ if __name__ == "__main__":
         ("snip preserves pair",          test_snip_preserves_tool_use_pair),
         ("micro under limit",            test_micro_compact_under_limit),
         ("micro over limit",             test_micro_compact_over_limit),
+        ("micro time-aware fresh kept",  test_micro_compact_time_aware_preserves_fresh),
         ("micro short not affected",     test_micro_compact_short_not_affected),
         ("persist under threshold",      test_persist_under_threshold),
         ("persist over threshold",       test_persist_over_threshold),
         ("budget under limit",           test_budget_under_limit),
         ("budget over limit persists",   test_budget_over_limit_persists),
+        ("sanitize valid unchanged",     test_sanitize_valid_messages_unchanged),
+        ("sanitize orphan tool_use",     test_sanitize_orphaned_tool_use_removed),
+        ("sanitize middle orphan",       test_sanitize_middle_orphan_removed),
     ]
 
     passed = 0
