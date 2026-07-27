@@ -38,5 +38,21 @@
     "base_delay_ms": 500,
     "max_consecutive_529": 3,
     "fallback_model": ""
+  },
+  "background": {
+    "enabled": true,
+    "slow_keywords": [
+      "install",
+      "build",
+      "test",
+      "deploy",
+      "compile",
+      "docker build",
+      "pip install",
+      "npm install",
+      "cargo build",
+      "pytest",
+      "make"
+    ]
   }
 }

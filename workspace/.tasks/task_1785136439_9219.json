@@ -1,0 +1,10 @@
+{
+  "id": "task_1785136439_9219",
+  "subject": "Create gh_stats/api.py",
+  "description": "Use GitHub REST API GET /repos/{owner}/{repo} to fetch star/fork/open_issues counts.",
+  "status": "pending",
+  "owner": null,
+  "blockedBy": [
+    "task_1785136426_2250"
+  ]
+}

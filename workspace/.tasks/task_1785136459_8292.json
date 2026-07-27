@@ -1,0 +1,10 @@
+{
+  "id": "task_1785136459_8292",
+  "subject": "Create gh_stats/plot.py - matplotlib chart",
+  "description": "Use matplotlib to generate a star trend bar chart saved as stars.png.",
+  "status": "pending",
+  "owner": null,
+  "blockedBy": [
+    "task_1785136434_1162"
+  ]
+}

@@ -85,8 +85,9 @@ def agent_loop(
     cache_ttl_seconds: int = 300,
     consolidate_threshold: int = 10,
     recovery: dict | None = None,
+    background_runner=None,
 ):
-    """执行 agent 主循环（流式 SSE + 上下文压缩 + 动态 system prompt + 记忆）。
+    """执行 agent 主循环（流式 SSE + 上下文压缩 + 动态 system prompt + 记忆 + 后台任务）。
 
     Args:
         client: Anthropic 客户端实例。
@@ -263,6 +264,22 @@ def agent_loop(
                 })
                 continue
 
+            # ── 后台执行判断 ──
+            if background_runner and background_runner.is_slow(tool_name, tool_input):
+                tool_input["_tool_use_id"] = block.id
+                bg_id = background_runner.dispatch(
+                    tool_name, tool_input,
+                    lambda n, inp: registry.execute(n, **{k: v for k, v in inp.items() if k != "_tool_use_id"}))
+                tool_results.append({
+                    "type": "tool_result",
+                    "tool_use_id": block.id,
+                    "content": f"[Background task {bg_id} started] "
+                               f"Command: {tool_input.get('command', tool_name)}. "
+                               f"Result will be delivered when complete.",
+                    "_timestamp": time.time(),
+                })
+                continue
+
             output = registry.execute(tool_name, **tool_input)
 
             if tool_name == "plan":
@@ -277,11 +294,19 @@ def agent_loop(
                 "_timestamp": time.time(),
             })
 
+        # 收集后台任务完成通知
+        bg_notifications = []
+        if background_runner:
+            bg_notifications = background_runner.collect()
+
         rounds_since_plan = 0 if called_plan else rounds_since_plan + 1
 
         # 更新 context（工具表可能变化）
         context["tool_count"] = len(registry.get_definitions())
         context["memory_index"] = read_memory_index(memory_dir) if memory_dir else ""
 
-        if tool_results:
-            messages.append({"role": "user", "content": tool_results})
+        if tool_results or bg_notifications:
+            user_content = list(tool_results)
+            for notif in bg_notifications:
+                user_content.append({"type": "text", "text": notif})
+            messages.append({"role": "user", "content": user_content})

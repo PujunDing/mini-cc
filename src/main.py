@@ -49,6 +49,10 @@ from agent_loop.tools.glob import GlobTool
 from agent_loop.tools.plan import PlanTool
 from agent_loop.tools.task import TaskTool
 from agent_loop.tools.skill import LoadSkillTool
+from agent_loop.tools.task_tools import (
+    CreateTaskTool, ListTasksTool, GetTaskTool, ClaimTaskTool, CompleteTaskTool,
+)
+from agent_loop.core.background import BackgroundRunner
 
 
 def main():
@@ -116,6 +120,19 @@ def main():
         max_tokens=config.max_tokens,
     ))
     registry.register(LoadSkillTool())
+    # 任务管理工具
+    tasks_dir = config.cwd / ".tasks"
+    tasks_dir.mkdir(parents=True, exist_ok=True)
+    registry.register(CreateTaskTool(tasks_dir=tasks_dir))
+    registry.register(ListTasksTool(tasks_dir=tasks_dir))
+    registry.register(GetTaskTool(tasks_dir=tasks_dir))
+    registry.register(ClaimTaskTool(tasks_dir=tasks_dir))
+    registry.register(CompleteTaskTool(tasks_dir=tasks_dir))
+
+    # 后台任务运行器
+    bg_runner = BackgroundRunner(
+        slow_keywords=config.background.get("slow_keywords", None)
+        if hasattr(config, "background") else None)
 
     print("mini-cc: Agent Loop")
     print(f"  model   : {config.model}")
@@ -163,6 +180,7 @@ def main():
                 cache_ttl_seconds=comp.get("cache_ttl_seconds", 300),
                 consolidate_threshold=mem.get("consolidate_threshold", 10),
                 recovery=config.recovery,
+                background_runner=bg_runner,
             )
     finally:
         print("bye.")

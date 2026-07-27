@@ -1,0 +1,11 @@
+{
+  "id": "task_1785136459_3084",
+  "subject": "Create README.md",
+  "description": "Comprehensive README for gh-stats project.",
+  "status": "pending",
+  "owner": null,
+  "blockedBy": [
+    "task_1785136445_8071",
+    "task_1785136439_9219"
+  ]
+}

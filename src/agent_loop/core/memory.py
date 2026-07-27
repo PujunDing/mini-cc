@@ -41,15 +41,26 @@ def _parse_frontmatter(text: str) -> tuple[dict, str]:
 # ═══════════════════════════════════════════════════════════
 
 def write_memory_file(name: str, mem_type: str, description: str, body: str,
-                      memory_dir: Path) -> Path:
-    """写入单个记忆文件，自动重建索引。"""
+                      memory_dir: Path, metadata: dict | None = None) -> Path:
+    """写入单个记忆文件，自动重建索引。
+
+    文件格式为 YAML frontmatter + Markdown body，与 Claude Code 兼容。
+    metadata 可包含: why (str), how_to_apply (str), related (list[str]).
+    """
     slug = name.lower().replace(" ", "-").replace("/", "-")
     filepath = memory_dir / f"{slug}.md"
-    filepath.write_text(
-        f"---\nname: {name}\ndescription: {description}\ntype: {mem_type}\n"
-        f"---\n\n{body}\n",
-        encoding="utf-8",
-    )
+
+    meta = metadata or {}
+    # 将 rich body 拆分为 frontmatter 元数据 + 纯 body
+    frontmatter = f"---\nname: {name}\ndescription: {description}\ntype: {mem_type}\n"
+    if meta.get("why"):
+        frontmatter += f"why: {meta['why']}\n"
+    if meta.get("how_to_apply"):
+        frontmatter += f"how_to_apply: {meta['how_to_apply']}\n"
+    if meta.get("related"):
+        frontmatter += f"related: [{', '.join(meta['related'])}]\n"
+    frontmatter += "---\n"
+    filepath.write_text(f"{frontmatter}\n{body}\n", encoding="utf-8")
     rebuild_index(memory_dir)
     return filepath
 
@@ -227,15 +238,52 @@ def extract_memories(messages: list[dict], memory_dir: Path,
     )
 
     prompt = (
-        "Extract user preferences, constraints, or project facts from this dialogue.\n"
-        "Return a JSON array. Each item: {name, type, description, body}.\n"
-        "- name: short kebab-case identifier\n"
-        "- type: one of 'user'/'feedback'/'project'/'reference'\n"
-        "- description: one-line summary for index lookup\n"
-        "- body: full detail in markdown\n"
-        "If nothing new or already covered by existing memories, return [].\n\n"
+        "Extract durable knowledge from this coding dialogue that will help "
+        "future sessions. Return a JSON array of new memory objects. "
+        "Each item: {name, type, description, body}. "
+        "Omit anything already covered by existing memories.\n\n"
+        "Memory types and examples:\n\n"
+        "1. user — preferences, coding style, tool/language choices\n"
+        "   Example: {name:'prefers-fstrings', type:'user', "
+        "description:'Prefers f-strings', "
+        "body:'User prefers f-strings over .format() for string formatting.'}\n\n"
+        "2. feedback — corrections or guidance the user gave.\n"
+        "   Body MUST include **Why:** and **How to apply:**.\n"
+        "   Example: {name:'use-parameterized-sql', type:'feedback', "
+        "description:'Always use parameterized queries', "
+        "body:'User corrected: use parameterized SQL queries. "
+        "**Why:** prevents injection. **How to apply:** never f-string user input into SQL.'}\n\n"
+        "3. project — non-obvious project facts NOT derivable from code/git: "
+        "constraints, architecture decisions, ongoing goals, gotchas, limitations.\n"
+        "   Include decisions (why X over Y), gotchas (OS-specific issues, API quirks), "
+        "constraints (pinned versions, deployment limits).\n"
+        "   Example: {name:'sun-api-english-only', type:'project', "
+        "description:'sunrise-sunset API returns English names', "
+        "body:'wttr.in geocoding returns English city names only. "
+        "Chinese city queries may fail. **How to apply:** use English city names.'}\n"
+        "   Example: {name:'chose-sqlite-over-postgres', type:'project', "
+        "description:'Selected SQLite for weather-cli', "
+        "body:'Chose SQLite instead of PostgreSQL. "
+        "**Why:** single-user CLI, no concurrent writes needed. "
+        "**How to apply:** don't suggest Postgres migration.'}\n"
+        "   Example: {name:'win-cmd-no-and-and', type:'project', "
+        "description:'cmd.exe does not support &&', "
+        "body:'On Windows, cmd.exe does not support && for chaining commands. "
+        "Use & instead. **How to apply:** always check OS before chaining commands.'}\n\n"
+        "4. reference — external URLs, docs, ticket numbers, API references\n"
+        "   Example: {name:'wttr-api-docs', type:'reference', "
+        "description:'wttr.in API docs', "
+        "body:'wttr.in API: https://github.com/chubin/wttr.in. "
+        "Related: [[sun-api-english-only]]'}\n\n"
+        "Rules:\n"
+        "- name: kebab-case slug\n"
+        "- description: one line for index lookup\n"
+        "- body: markdown. Link related memories with [[name]]. "
+        "A [[name]] that doesn't exist yet is fine — it marks future work.\n"
+        "- Only extract facts not already in the existing memories list below.\n"
+        "- If nothing new, return [].\n\n"
         f"Existing memories:\n{existing_desc}\n\n"
-        f"Dialogue:\n{dialogue[:4000]}"
+        f"Dialogue (last {min(len(messages), 10)} turns):\n{dialogue[:4000]}"
     )
 
     try:
@@ -259,8 +307,8 @@ def extract_memories(messages: list[dict], memory_dir: Path,
                 count += 1
         if count:
             print(f"\033[33m[Memory: extracted {count} new memories]\033[0m")
-    except Exception:
-        pass
+    except Exception as e:
+        print(f"\033[90m[Memory: extraction failed — {type(e).__name__}: {str(e)[:80]}]\033[0m")
 
 
 # ═══════════════════════════════════════════════════════════

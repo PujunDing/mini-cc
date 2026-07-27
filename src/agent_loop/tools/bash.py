@@ -47,6 +47,19 @@ class BashTool(Tool):
             if pattern in command:
                 return f"Error: Dangerous command blocked (matched: '{pattern}')"
 
+        # 确保子进程使用当前 conda/py310 环境的 python/pip
+        env = os.environ.copy()
+        # 当前进程的 sys.executable 就是 py310 的 python，取其 Scripts 目录
+        scripts_dir = os.path.dirname(os.__file__).replace("lib", "Scripts")
+        bin_dir = os.path.dirname(os.__file__).replace("lib", "")
+        # 把 py310 的 bin + Scripts 提到 PATH 最前面
+        path_parts = env.get("PATH", "").split(os.pathsep)
+        for d in [scripts_dir, bin_dir]:
+            if d in path_parts:
+                path_parts.remove(d)
+            path_parts.insert(0, d)
+        env["PATH"] = os.pathsep.join(path_parts)
+
         try:
             r = subprocess.run(
                 command,
@@ -57,6 +70,7 @@ class BashTool(Tool):
                 encoding="utf-8",
                 errors="replace",
                 timeout=120,
+                env=env,
             )
             out = ((r.stdout or "") + (r.stderr or "")).strip()
             return out[:50000] if out else "(no output)"

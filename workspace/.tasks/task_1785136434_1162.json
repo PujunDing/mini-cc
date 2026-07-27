@@ -1,0 +1,8 @@
+{
+  "id": "task_1785136434_1162",
+  "subject": "Create gh_stats/api.py - GitHub REST API client",
+  "description": "Use GitHub REST API GET /repos/{owner}/{repo} to fetch star/fork/open_issues counts.",
+  "status": "completed",
+  "owner": "agent",
+  "blockedBy": []
+}
