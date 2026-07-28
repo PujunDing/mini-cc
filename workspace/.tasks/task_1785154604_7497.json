@@ -1,0 +1,10 @@
+{
+  "id": "task_1785154604_7497",
+  "subject": "Write test_repo.py - at least 2 tests",
+  "description": "Write repo-health/test_repo.py: at least 2 test cases for get_repo_stats(). Can use unittest or pytest. Mock HTTP calls. Test happy path and error path. Depends on api.py.",
+  "status": "pending",
+  "owner": null,
+  "blockedBy": [
+    "api-task"
+  ]
+}

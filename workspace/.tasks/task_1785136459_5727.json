@@ -2,8 +2,8 @@
   "id": "task_1785136459_5727",
   "subject": "Create tests/test_api.py - unit tests",
   "description": "At least 2 unit tests mocking API responses.",
-  "status": "pending",
-  "owner": null,
+  "status": "in_progress",
+  "owner": "researcher",
   "blockedBy": [
     "task_1785136439_9219"
   ]

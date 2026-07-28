@@ -92,9 +92,13 @@ def _idle_poll(name: str, messages: list, role: str, bus, tasks_dir,
             task = unclaimed[0]
             result = _claim(task["id"], tasks_dir, owner=name)
             if "Claimed" in result:
+                wt_info = ""
+                if task.get("worktree"):
+                    wt_path = tasks_dir.parent / ".worktrees" / task["worktree"]
+                    wt_info = f"\nWork directory: {wt_path}"
                 messages.append({"role": "user",
                     "content": f"<auto-claimed>Task {task['id']}: "
-                               f"{task['subject']}</auto-claimed>"})
+                               f"{task['subject']}{wt_info}</auto-claimed>"})
                 print(f"  \033[32m[idle] {name} auto-claimed: "
                       f"{task['subject']}\033[0m")
                 return "work"
@@ -185,7 +189,15 @@ class SpawnTeammateTool(Tool):
             tasks_dir = workspace.parent / "workspace" / ".tasks"
             if not tasks_dir.exists():
                 tasks_dir = workspace / ".tasks"
-            sub_registry = _build_teammate_registry(workspace, bus, name, tasks_dir)
+            worktrees_dir = workspace / ".worktrees"
+            wt_ctx = {"path": None}
+
+            def _wt_cwd() -> Path | None:
+                p = wt_ctx["path"]
+                return Path(p) if p else None
+
+            sub_registry = _build_teammate_registry(
+                workspace, bus, name, tasks_dir, worktrees_dir, wt_ctx)
 
             # WORK → IDLE 外层循环
             while True:
@@ -405,12 +417,20 @@ def _teammate_submit_plan(bus: MessageBus, name: str, plan: str) -> str:
 
 
 def _build_teammate_registry(workspace: Path, bus: MessageBus, name: str,
-                              tasks_dir: Path | None = None):
-    """为 Teammate 构建工具集（bash/read/write/send_msg/submit_plan + task tools）。"""
+                              tasks_dir: Path | None = None,
+                              worktrees_dir: Path | None = None,
+                              wt_ctx: dict | None = None):
+    """为 Teammate 构建工具集（bash/read/write + task tools + worktree-aware）。"""
     from agent_loop.tools.base import ToolRegistry
     from agent_loop.tools.bash import BashTool
     from agent_loop.tools.read import ReadTool
     from agent_loop.tools.write import WriteTool
+
+    wt_ctx = wt_ctx or {"path": None}
+
+    def _wt_path() -> Path | None:
+        p = wt_ctx.get("path")
+        return Path(p) if p else None
 
     class TeammateSendMsgTool(Tool):
         name = "send_message"
@@ -436,10 +456,32 @@ def _build_teammate_registry(workspace: Path, bus: MessageBus, name: str,
         def execute(self, plan: str, **kw) -> str:
             return _teammate_submit_plan(bus, name, plan)
 
+    # Worktree-aware 版本：cwd 优先用 worktree 路径
+    class WtBashTool(BashTool):
+        def execute(self, command: str, **kw) -> str:
+            wtp = _wt_path()
+            if wtp:
+                self._workspace = wtp
+            return super().execute(command, **kw)
+
+    class WtReadTool(ReadTool):
+        def execute(self, path: str, limit: int | None = None, **kw) -> str:
+            wtp = _wt_path()
+            if wtp:
+                self._workspace = wtp
+            return super().execute(path, limit, **kw)
+
+    class WtWriteTool(WriteTool):
+        def execute(self, path: str, content: str, **kw) -> str:
+            wtp = _wt_path()
+            if wtp:
+                self._workspace = wtp
+            return super().execute(path, content, **kw)
+
     r = ToolRegistry()
-    r.register(BashTool(workspace=workspace))
-    r.register(ReadTool(workspace=workspace))
-    r.register(WriteTool(workspace=workspace))
+    r.register(WtBashTool(workspace=workspace))
+    r.register(WtReadTool(workspace=workspace))
+    r.register(WtWriteTool(workspace=workspace))
 
     # Task tools (仅当 tasks_dir 存在时)
     if tasks_dir and tasks_dir.exists():
@@ -467,7 +509,14 @@ def _build_teammate_registry(workspace: Path, bus: MessageBus, name: str,
             }
 
             def execute(self2, task_id: str, **kw) -> str:
-                return ts.claim_task(task_id, tasks_dir, owner=name)
+                result = ts.claim_task(task_id, tasks_dir, owner=name)
+                if "Claimed" in result and worktrees_dir:
+                    task = ts.load_task(task_id, tasks_dir)
+                    if task.worktree:
+                        wt_ctx["path"] = str(worktrees_dir / task.worktree)
+                    else:
+                        wt_ctx["path"] = None
+                return result
 
         class TmCompleteTask(Tool):
             name = "complete_task"
@@ -479,7 +528,9 @@ def _build_teammate_registry(workspace: Path, bus: MessageBus, name: str,
             }
 
             def execute(self2, task_id: str, **kw) -> str:
-                return ts.complete_task(task_id, tasks_dir)
+                result = ts.complete_task(task_id, tasks_dir)
+                wt_ctx["path"] = None
+                return result
 
         r.register(TmListTasks())
         r.register(TmClaimTask())

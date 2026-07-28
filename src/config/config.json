@@ -57,5 +57,11 @@
   },
   "cron": {
     "enabled": true
+  },
+  "mcp_servers": {
+    "gaode": {
+      "key": "4e66f7749e92df1935ab13e2af263b32",
+      "base_url": "https://restapi.amap.com/v3"
+    }
   }
 }

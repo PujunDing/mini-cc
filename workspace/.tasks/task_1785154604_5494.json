@@ -1,0 +1,10 @@
+{
+  "id": "task_1785154604_5494",
+  "subject": "Write cli.py - argparse CLI entry point",
+  "description": "Write repo-health/cli.py: argparse-based CLI that takes --owner and --repo arguments, calls get_repo_stats(owner, repo) from api.py, and pretty-prints the result. Depends on api.py.",
+  "status": "pending",
+  "owner": null,
+  "blockedBy": [
+    "api-task"
+  ]
+}

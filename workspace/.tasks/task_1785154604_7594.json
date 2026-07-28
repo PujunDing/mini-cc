@@ -1,0 +1,8 @@
+{
+  "id": "task_1785154604_7594",
+  "subject": "Write api.py - GitHub API caller",
+  "description": "Write repo-health/api.py: implement get_repo_stats(owner, repo) that calls GET /repos/{owner}/{repo} on the GitHub API (unauthenticated), parses stargazers_count, forks_count, open_issues_count, and returns them as a dict. Handle errors gracefully. Use only stdlib (urllib).",
+  "status": "completed",
+  "owner": "agent",
+  "blockedBy": []
+}

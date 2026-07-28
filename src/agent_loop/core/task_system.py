@@ -23,6 +23,7 @@ class Task:
     status: str          # pending | in_progress | completed
     owner: str | None
     blockedBy: list[str]
+    worktree: str | None = None   # s18: 绑定的 worktree 名称
 
 
 def _task_path(tasks_dir: Path, task_id: str) -> Path:
@@ -105,3 +106,12 @@ def complete_task(task_id: str, tasks_dir: Path) -> str:
         msg += f"\nUnblocked: {', '.join(unblocked)}"
         print(f"  \033[33m[unblocked] {', '.join(unblocked)}\033[0m")
     return msg
+
+
+def bind_task_to_worktree(task_id: str, tasks_dir: Path, worktree_name: str) -> str:
+    """将任务绑定到 worktree（不改变 status）。"""
+    task = load_task(task_id, tasks_dir)
+    task.worktree = worktree_name
+    save_task(task, tasks_dir)
+    print(f"  \033[33m[bind] {task.subject} -> worktree:{worktree_name}\033[0m")
+    return f"Bound {task.id} to worktree '{worktree_name}'"

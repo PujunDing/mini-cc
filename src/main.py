@@ -58,6 +58,11 @@ from agent_loop.tools.team_tools import (
     RequestShutdownTool, RequestPlanTool, ReviewPlanTool,
     consume_lead_inbox,
 )
+from agent_loop.tools.worktree_tools import (
+    CreateWorktreeTool, RemoveWorktreeTool, KeepWorktreeTool,
+)
+from agent_loop.tools.mcp_tools import ConnectMCPTool
+from agent_loop.core import worktree as wt_module
 from agent_loop.core.background import BackgroundRunner
 from agent_loop.core import cron as cron_module
 
@@ -69,6 +74,10 @@ def main():
     # ── 技能 ──
     skills_dir = config.cwd.parent / "skills"
     scan_skills(skills_dir)
+    # 也扫描 workspace/.claude/skills/
+    claude_skills_dir = config.cwd / ".claude" / "skills"
+    if claude_skills_dir.exists():
+        scan_skills(claude_skills_dir)
     skill_catalog = list_skills()
 
     # ── 目录 ──
@@ -141,6 +150,16 @@ def main():
     registry.register(RequestShutdownTool(bus=bus))
     registry.register(RequestPlanTool(bus=bus))
     registry.register(ReviewPlanTool(bus=bus))
+    # Worktree 工具
+    worktrees_dir = config.cwd / ".worktrees"
+    worktrees_dir.mkdir(parents=True, exist_ok=True)
+    registry.register(CreateWorktreeTool(
+        repo_root=config.cwd, worktrees_dir=worktrees_dir, tasks_dir=tasks_dir))
+    registry.register(RemoveWorktreeTool(
+        repo_root=config.cwd, worktrees_dir=worktrees_dir))
+    registry.register(KeepWorktreeTool(worktrees_dir=worktrees_dir))
+    # MCP 工具
+    registry.register(ConnectMCPTool())
 
     context["tool_count"] = len(registry.get_definitions())
 

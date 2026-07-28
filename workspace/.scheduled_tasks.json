@@ -1,15 +1,8 @@
 [
   {
-    "id": "cron_049213",
-    "cron": "*/2 * * * *",
-    "prompt": "\u8bf7\u8bfb\u53d6 D:\\learning\\mini-cc\\workspace\\health.log \u6700\u65b0\u4e00\u6761\u8bb0\u5f55\u5e76\u62a5\u544a\u3002\u7528 python \u5feb\u901f\u8bfb\u53d6\u6700\u540e\u4e00\u884c\u5373\u53ef\u3002",
-    "recurring": true,
-    "durable": true
-  },
-  {
-    "id": "cron_623732",
-    "cron": "* * * * *",
-    "prompt": "\u68c0\u6d4b\u7f51\u7edc\u8fde\u63a5\u72b6\u6001\uff1a\u6267\u884c D:\\learning\\mini-cc\\workspace\\network-monitor.ps1 \u811a\u672c\uff0c\u5c06\u7ed3\u679c\u8f93\u51fa\u5230 D:\\learning\\mini-cc\\workspace\\network-status.log\u3002\u7528 PowerShell \u8fd0\u884c: powershell -ExecutionPolicy Bypass -File \"D:\\learning\\mini-cc\\workspace\\network-monitor.ps1\"",
+    "id": "cron_971941",
+    "cron": "0 9 * * 1",
+    "prompt": "Weekly repo-health check: use `python D:\\learning\\mini-cc\\workspace\\repo-health\\cli.py` to check star counts for the monitored repositories. Compare against last week's data stored in `D:\\learning\\mini-cc\\workspace\\repo-health\\star_history.json`. Alert if any repo gained significant stars.",
     "recurring": true,
     "durable": true
   }

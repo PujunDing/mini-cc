@@ -29,6 +29,7 @@ from agent_loop.core.compact import (
 )
 from agent_loop.core.context import get_system_prompt, register_sections
 from agent_loop.core.cron import consume_cron_queue
+from agent_loop.core.mcp import assemble_tool_pool
 from agent_loop.core.recovery import (
     RecoveryState,
     is_prompt_too_long_error,
@@ -112,6 +113,13 @@ def agent_loop(
     """
     rec = recovery or {}
     tool_definitions = registry.get_definitions()
+
+    # 组装动态工具池（builtin + MCP）
+    def _get_tool_pool():
+        mcp_tools, mcp_handlers = assemble_tool_pool(
+            tool_definitions,
+            {d["name"]: registry for d in tool_definitions})
+        return mcp_tools, mcp_handlers
     state = RecoveryState(model=model)
     rounds_since_plan = 0
     reactive_retries = 0
@@ -171,11 +179,14 @@ def agent_loop(
         # 压缩后安全校验：确保无 orphaned tool_use
         request_messages[:] = _sanitize_pairs(request_messages)
 
+        # 动态工具池（含 MCP）
+        active_tools, mcp_handlers = _get_tool_pool()
+
         # ── 流式调用 LLM（with_retry 处理 429/529，外层处理 prompt_too_long） ──
         try:
             response = with_retry(
                 lambda mt=current_max_tokens, mdl=state.current_model: (
-                    _do_stream(client, mdl, system, request_messages, tool_definitions, mt)
+                    _do_stream(client, mdl, system, request_messages, active_tools, mt)
                 ),
                 state,
                 max_retries=rec.get("max_retries", 10),
@@ -305,7 +316,16 @@ def agent_loop(
                 })
                 continue
 
-            output = registry.execute(tool_name, **tool_input)
+            # 执行工具（MCP 工具走 mcp_handlers，其余走 registry）
+            if tool_name.startswith("mcp__"):
+                mcp_fn = mcp_handlers.get(tool_name)
+                output = mcp_fn(**tool_input) if mcp_fn else f"Unknown MCP tool: {tool_name}"
+            else:
+                output = registry.execute(tool_name, **tool_input)
+
+            if tool_name == "connect_mcp":
+                # MCP 连接后重建工具池
+                pass
 
             if tool_name == "plan":
                 called_plan = True
