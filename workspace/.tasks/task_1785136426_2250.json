@@ -1,8 +1,0 @@
-{
-  "id": "task_1785136426_2250",
-  "subject": "pip install requests matplotlib",
-  "description": "Install requests and matplotlib via pip in background.",
-  "status": "completed",
-  "owner": "agent",
-  "blockedBy": []
-}

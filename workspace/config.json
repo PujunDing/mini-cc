@@ -1,0 +1,8 @@
+{
+  "mcp_servers": {
+    "gaode": {
+      "key": "YOUR_AMAP_KEY_HERE",
+      "base_url": "https://restapi.amap.com/v3"
+    }
+  }
+}

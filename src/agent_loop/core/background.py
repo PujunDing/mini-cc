@@ -87,3 +87,8 @@ class BackgroundRunner:
         """非破坏性：检查是否有已完成的后台任务等待收集。"""
         with self._lock:
             return any(t["status"] == "completed" for t in self.tasks.values())
+
+    def has_running(self) -> bool:
+        """非破坏性：检查是否有正在运行的后台任务。"""
+        with self._lock:
+            return any(t["status"] == "running" for t in self.tasks.values())

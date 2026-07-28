@@ -21,12 +21,12 @@ class ScheduleCronTool(Tool):
         "required": ["cron", "prompt"],
     }
 
-    def execute(self, cron_expr: str = "", prompt: str = "",
-                recurring: bool = True, durable: bool = True, **kwargs) -> str:
-        # 兼容参数名
-        expr = cron_expr or kwargs.get("cron", "")
-        msg = prompt or kwargs.get("prompt", "")
-        result = cron.schedule_job(expr, msg, recurring, durable)
+    def execute(self, **kwargs) -> str:
+        cron_expr = kwargs.get("cron", kwargs.get("cron_expr", ""))
+        prompt = kwargs.get("prompt", "")
+        recurring = kwargs.get("recurring", True)
+        durable = kwargs.get("durable", True)
+        result = cron.schedule_job(cron_expr, prompt, recurring, durable)
         if isinstance(result, str):
             return f"Error: {result}"
         return f"Scheduled {result.id}: '{result.cron}' {result.prompt}"

@@ -280,8 +280,11 @@ def extract_memories(messages: list[dict], memory_dir: Path,
         "- description: one line for index lookup\n"
         "- body: markdown. Link related memories with [[name]]. "
         "A [[name]] that doesn't exist yet is fine — it marks future work.\n"
-        "- Only extract facts not already in the existing memories list below.\n"
-        "- If nothing new, return [].\n\n"
+        "- Extract IMPLICIT preferences too — coding patterns the user consistently "
+        "chooses without saying 'I prefer', errors they encounter and fix, "
+        "tools/libraries they gravitate toward, constraints they work around.\n"
+        "- Only skip facts already in the existing memories list below.\n"
+        "- If nothing new, return []. Err on the side of extraction.\n\n"
         f"Existing memories:\n{existing_desc}\n\n"
         f"Dialogue (last {min(len(messages), 10)} turns):\n{dialogue[:4000]}"
     )

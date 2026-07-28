@@ -88,41 +88,39 @@ def agent_loop(
     consolidate_threshold: int = 10,
     recovery: dict | None = None,
     background_runner=None,
+    output_callback=None,
 ):
     """执行 agent 主循环（流式 SSE + 上下文压缩 + 动态 system prompt + 记忆 + 后台任务）。
 
     Args:
         client: Anthropic 客户端实例。
         model: 模型 ID。
-        context: 上下文 dict（workspace/skill_catalog/memory_index 等），
-                 每轮工具执行后更新，system prompt 按需重拼。
+        context: 上下文 dict。
         messages: 消息列表（会被原地修改）。
         registry: 工具注册表。
         max_tokens: 每次 LLM 调用的最大输出 token 数。
         transcript_dir: 对话存档目录。
         results_dir: 大工具结果落盘目录。
-        memory_dir: 记忆目录（None 则禁用记忆系统）。
-        context_limit: L4 压缩阈值（字符数）。
+        memory_dir: 记忆目录（None 则禁用）。
+        context_limit: L4 压缩阈值。
         keep_recent: L2 保留的最近 tool_result 数。
-        persist_threshold: L3 落盘阈值（字符数）。
-        max_messages: L1 裁剪阈值（消息条数）。
+        persist_threshold: L3 落盘阈值。
+        max_messages: L1 裁剪阈值。
         max_reactive_retries: emergency 最大重试次数。
         cache_ttl_seconds: L2 缓存 TTL。
         consolidate_threshold: 记忆合并阈值。
         recovery: 错误恢复配置 dict。
+        background_runner: 后台任务运行器。
+        output_callback: 输出回调 callable(text, end)，None 时用 print。
     """
     rec = recovery or {}
     tool_definitions = registry.get_definitions()
 
     # 组装动态工具池（builtin + MCP）
     def _get_tool_pool():
-        mcp_tools, mcp_handlers = assemble_tool_pool(
-            tool_definitions,
-            {d["name"]: registry for d in tool_definitions})
-        return mcp_tools, mcp_handlers
+        return assemble_tool_pool(tool_definitions, {})
     state = RecoveryState(model=model)
     rounds_since_plan = 0
-    reactive_retries = 0
     current_max_tokens = max_tokens
 
     while True:
@@ -249,14 +247,9 @@ def agent_loop(
                 if pending:
                     notifications = [{"type": "text", "text": n} for n in pending]
                     messages.append({"role": "user", "content": notifications})
-                    # 还有运行中的任务 → 通知模型，再跑一轮
-                    with background_runner._lock:
-                        running = [bid for bid, t in background_runner.tasks.items()
-                                   if t["status"] == "running"]
-                    if running:
+                    if background_runner.has_running():
                         messages.append({"role": "user", "content": (
-                            f"[{len(running)} background task(s) still running: "
-                            f"{', '.join(running)}. Wrap up or wait.]")})
+                            "[Background task(s) still running. Wrap up or wait.]")})
                         continue
             force = trigger_hooks("Stop", messages)
             if force:
@@ -288,7 +281,7 @@ def agent_loop(
                     "content": "[Compacted. Conversation history has been summarized.]",
                     "_timestamp": time.time(),
                 })
-                break
+                break  # 消息历史已被替换，跳过同一轮的其他 tool_use
 
             blocked = trigger_hooks("PreToolUse", tool_name, tool_input)
             if blocked:

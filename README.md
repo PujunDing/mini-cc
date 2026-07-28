@@ -2,140 +2,136 @@
 
 mini-cc 是一个用于学习 AI Coding Agent 核心原理的最小化实现。项目以 Claude Code 的 5 层架构为蓝本，用 Python 从零构建一个能调用工具、执行权限检查、持久化会话的编码智能体。
 
-## 架构概览
-
-项目采用与 Claude Code 对应的 5 层模块化架构：
-
-```
-Surface（入口层）   →  CLI 入口 + 终端 UI 渲染
-Core（核心层）      →  Agent Loop 主循环 + LLM 客户端 + 上下文组装 + Subagent + Skill
-Safety（安全层）    →  deny-first 权限引擎 + 命令沙箱
-Hook（钩子层）      →  PreToolUse / PostToolUse 生命周期拦截
-Session（状态层）   →  JSONL 对话持久化 + 文件式记忆
-```
-
-运行环境 conda 下的 py310：
+## 运行
 
 ```
 conda activate py310
+cd src
+python main.py          # 终端 UI（prompt_toolkit）
+python -m ui.web.server # Web UI（Flask SSE）→ http://localhost:8765
 ```
 
-所有入口汇聚到同一个 `agent_loop`，不设意图分类器、任务路由器或规划/执行分离——模型自身决定何时调用工具、调用哪个工具、何时结束。
+## 架构
+
+```
+Surface  → Terminal UI / Web UI
+Core     → Agent Loop + LLM Client + Context + Subagent + Skill + Memory
+Safety   → Permission Hook + Sandbox
+Hook     → PreToolUse / PostToolUse / Stop / UserPromptSubmit
+Session  → Task System + Plan + Cron + Background + Team + Worktree + MCP
+```
 
 ## 目录结构
 
 ```
 mini-cc/
-├── CLAUDE.md
-├── README.md
-├── project.toml               # 项目元数据与依赖
-├── .env.example               # 环境变量模板
-├── workspace/                 # Agent 默认工作区
-├── skills/                    # 项目级技能目录
-│   └── {skill-name}/
-│       └── SKILL.md
+├── CLAUDE.md / README.md
+├── project.toml / .env.example
+├── workspace/                     # Agent 工作区
+├── skills/                        # 项目级技能（7 个）
 │
 └── src/
-    ├── main.py                # CLI 入口（REPL + 组件装配 + hook 注册）
+    ├── main.py                    # 终端入口（~30 行，组装 + 启动 UI）
     │
-    ├── config/                # ── 共享配置 ──
-    │   ├── config.py          #   从 env + config.json 加载
-    │   └── config.json        #   system_prompt (数组) / max_tokens / blocked_write_paths
+    ├── config/
+    │   ├── config.py              # Config dataclass（env + config.json）
+    │   └── config.json            # system_prompt (array) / compaction / mcp_servers / ...
     │
-    ├── agent_loop/            # ── 核心包 ──
-    │   ├── core/              #   核心层
-    │   │   ├── loop.py        #     Agent 主循环（流式 SSE + hook 触发 + nag 提醒）
-    │   │   ├── client.py      #     LLM 客户端封装
-    │   │   ├── context.py     #     上下文组装（模板 + skill catalog）
-    │   │   ├── subagent.py    #     子 Agent 引擎（上下文隔离 + 工具裁剪）
-    │   │   └── skills.py      #     技能系统（frontmatter 解析 + 两层加载）
+    ├── agent_loop/
+    │   ├── core/
+    │   │   ├── agent_setup.py     # setup_agent() → AgentSession 统一组装
+    │   │   ├── loop.py            # Agent 主循环（流式 SSE + 压缩 + 记忆 + 恢复）
+    │   │   ├── client.py          # LLM 客户端
+    │   │   ├── context.py         # System prompt 组装 + 缓存
+    │   │   ├── subagent.py        # 子 Agent 引擎（上下文隔离）
+    │   │   ├── skills.py          # 技能系统（frontmatter + 两层加载）
+    │   │   ├── memory.py          # 记忆系统（提取 + 合并 + 索引）
+    │   │   ├── compact.py         # 四层上下文压缩 + emergency
+    │   │   ├── recovery.py        # 三层错误恢复 + 指数退避
+    │   │   ├── message_bus.py     # 文件邮箱（Agent 间通信）
+    │   │   ├── team_protocol.py   # 团队协议（request-response 状态机）
+    │   │   ├── task_system.py     # 任务管理（JSON 持久化 + 依赖编排）
+    │   │   ├── background.py      # 后台任务执行
+    │   │   ├── cron.py            # Cron 调度器
+    │   │   ├── mcp.py             # MCP 客户端 + 高德 API
+    │   │   ├── worktree.py        # Worktree 隔离（git worktree）
+    │   │   └── output_util.py     # 输出工具（assistant text 提取 + print 捕获）
     │   │
-    │   ├── tools/             #   工具层（8 个工具）
-    │   │   ├── __init__.py    #     safe_path() 共享工具
-    │   │   ├── base.py        #     Tool 基类 + ToolRegistry
-    │   │   ├── bash.py        #     Bash 命令执行
-    │   │   ├── read.py        #     文件读取
-    │   │   ├── write.py       #     文件写入
-    │   │   ├── edit.py        #     精确字符串替换编辑
-    │   │   ├── glob.py        #     文件名模式匹配
-    │   │   ├── plan.py        #     计划管理（落盘 .plan/{name}.md）
-    │   │   ├── task.py        #     子 Agent 调度
-    │   │   ├── skill.py       #     技能加载
-    │   │   └── grep.py        #     （占位）
+    │   ├── tools/                 # 20+ 工具
+    │   │   ├── base.py            # Tool ABC + ToolRegistry
+    │   │   ├── bash.py            # Bash（py310 PATH 自动注入）
+    │   │   ├── read.py / write.py / edit.py / glob.py
+    │   │   ├── plan.py            # 计划落盘 .plan/{name}.md
+    │   │   ├── task.py            # 子 Agent 调度
+    │   │   ├── skill.py / task_tools.py / cron_tools.py
+    │   │   ├── team_tools.py      # Team + 协议（idle loop + auto-claim）
+    │   │   ├── worktree_tools.py  # create / remove / keep worktree
+    │   │   └── mcp_tools.py       # connect_mcp
     │   │
-    │   ├── safety/            #   安全层
-    │   │   ├── permissions.py #     permission_hook（受保护目录写入拦截）
-    │   │   └── sandbox.py     #     （占位）
+    │   ├── safety/
+    │   │   ├── permissions.py     # 受保护目录写入拦截
+    │   │   └── sandbox.py         # (placeholder)
     │   │
-    │   ├── hooks/             #   钩子层（6 个 hook）
-    │   │   ├── manager.py     #     HOOKS 注册表 + register_hook() + trigger_hooks()
-    │   │   └── builtin.py     #     context_inject / log / display_output / large_output / summary
+    │   ├── hooks/
+    │   │   ├── manager.py         # HOOKS + register/trigger
+    │   │   └── builtin.py         # 6 个内置 hook
     │   │
-    │   └── session/           #   状态层
-    │       ├── transcript.py  #     （占位）
-    │       └── memory.py      #     （占位）
+    │   └── session/               # (placeholder)
     │
-    ├── ui/                    # ── 终端 UI ──
-    │   └── console.py         #   （占位）
+    ├── ui/
+    │   ├── terminal.py            # 终端 UI（prompt_toolkit Application）
+    │   └── web/
+    │       ├── server.py          # Flask SSE 后端
+    │       ├── templates/index.html  # 聊天气泡 UI
+    │       └── static/style.css   # 暗色主题
     │
-    └── tests/                 # ── 测试（90 项全部通过） ──
-        ├── test_stream.py     #   流式 SSE 测试 (3)
-        ├── test_tools.py      #   工具测试 (29)
-        ├── test_permissions.py #  权限测试 (13)
-        ├── test_hooks.py      #   Hook 系统测试 (12)
-        ├── test_plan.py       #   计划工具测试 (15)
-        ├── test_subagent.py   #   子 Agent 测试 (10)
-        ├── test_skills.py     #   技能系统测试 (11)
-        └── test_loop.py       #   （占位）
+    └── tests/                     # 19 个测试套件，全部通过
+        ├── test_tools.py (29)     ├── test_compact.py (21)
+        ├── test_plan.py (15)      ├── test_cron.py (15)
+        ├── test_permissions (13)  ├── test_hooks.py (12)
+        ├── test_recovery.py (11)  ├── test_skills.py (11)
+        ├── test_context.py (10)   ├── test_subagent.py (10)
+        ├── test_mcp.py (9)        ├── test_worktree.py (9)
+        ├── test_background.py (8) ├── test_autonomous.py (7)
+        ├── test_message_bus (7)   ├── test_task_system (7)
+        ├── test_team_protocol (7) ├── test_memory.py (6)
+        └── test_stream.py (3)
 ```
 
-## 核心设计决策
+## 核心功能
 
-| 决策 | 说明 |
+| 功能 | 说明 |
 |------|------|
-| **单线程主循环，非多 Agent 集群** | 复杂的涌现行为来自良好设计的约束，而非大量 Agent 协作 |
-| **模型驱动工具选择，非硬编码路由** | Claude 的推理替代手写启发式规则 |
-| **扁平消息历史** | 调试与状态管理简单直接 |
-| **deny-first 权限模型** | 最严格规则始终胜出 |
-| **Hook 生命周期注入** | 权限/日志/告警/统计全部 hooks 化，loop 核心不动 |
-| **Subagent 上下文隔离** | 重复的工具密集工作扔到子 Agent，主 Agent 只收摘要 |
-| **Skill 两层加载** | catalog 始终注入 prompt（~100 tokens），完整内容按需加载 |
-| **Config 数组化** | system_prompt 用字符串数组，逐条编辑无需改 Python 代码 |
+| **Agent Loop** | 流式 SSE + 上下文压缩 (L1-L4) + 记忆系统 + 三层错误恢复 |
+| **工具系统** | 20+ 工具：文件操作 / 计划 / 子Agent / 任务 / Cron / Team / Worktree / MCP |
+| **Plan** | 任务计划落盘为 Markdown，3 轮未更新自动 nag 提醒 |
+| **Subagent** | 上下文隔离子 Agent，最多 30 轮，摘要返回 |
+| **Task System** | 结构化任务 + JSON 持久化 + blockedBy 依赖编排 + auto-claim |
+| **Team** | MessageBus 文件邮箱 + spawn_teammate 自主 Agent + shutdown/plan 协议 |
+| **Cron** | 5 字段 cron 表达式 + daemon 调度线程 + queue processor 自动唤醒 |
+| **Background** | daemon 线程执行慢任务（pip install 等），完成后通知注入 |
+| **Worktree** | git worktree 文件系统沙箱 + 任务绑定 + 安全删除 |
+| **Skill** | YAML frontmatter + 两层按需加载（catalog ~100t + 完整 ~2000t） |
+| **Memory** | 文件式记忆 + LLM 提取 + 合并去重 + timeline-aware L2 压缩 |
+| **MCP** | HTTP MCPClient + 高德 6 个工具（geocode/search/weather/...）|
+| **Error Recovery** | max_tokens 升级 / prompt_too_long reactive / 429/529 指数退避 |
+| **BTW** | `? query` 旁路提问——独立 LLM 调用，不污染主历史 |
+| **Web UI** | Flask SSE 后端 + 聊天气泡前端 + 旁路提问面板 |
 
-## 分阶段实施路线
+## Skills
 
-### Phase 1 — 最小可运行 Agent Loop ✅
-- `main.py` — CLI 入口
-- `core/loop.py` — Agent 主循环
-- `core/client.py` — LLM 客户端
-- `tools/base.py` — Tool 基类 + Registry
-- `tools/bash.py` — Bash 工具
+7 个已安装技能：
 
-### Phase 2 — 配置与 UI ✅
-- `config/config.py` + `config.json` — 统一配置
-- 流式 SSE 输出
-- 终端回显 + token 用量显示
-
-### Phase 3 — 安全与钩子 ✅
-- `safety/permissions.py` — permission_hook
-- `hooks/manager.py` + `builtin.py` — 6 个 hook
-
-### Phase 4 — 计划 + Subagent + Skill ✅
-- `tools/plan.py` — 计划任务落盘 .plan/{name}.md
-- `core/subagent.py` + `tools/task.py` — 上下文隔离子 Agent
-- `core/skills.py` + `tools/skill.py` — 两层按需加载
-
-### Phase 5 — 工具扩展 ✅
-- `tools/read.py` / `write.py` / `edit.py` / `glob.py`
-
-### Phase 6 — 测试覆盖 ✅
-- 7 个测试文件，90 项测试全部通过
-
-异常处理三种，第一种是提示词过长，这个在前面的prompt too long 直接reactive compact保留五条然后做激进的压缩。
-第二种429，被限流了，这个就再尝试做retry做指数级退避，换模型一样的限流
-第三种529服务端承受不住，也是指数退让，退让3次就换，更换小模型
+| 技能 | 用途 |
+|------|------|
+| deep-review | 5 阶段对抗性代码审查 |
+| review | 本地代码变更审查 |
+| refactor | 安全重构 + 坏味道检测 |
+| diagnose | 根因分析 |
+| fix | diagnose → Red → Green → Refactor |
+| pr-review | PR 审查（并行子 Agent） |
+| frontend-design | 前端设计规范 |
 
 ## 参考
 
 - [Claude Code 架构深度分析](https://github.com/Windy3f3f3f3f/how-claude-code-works)
-- [Claude Code Agent Architecture (ZenML)](https://www.zenml.io/llmops-database/claude-code-agent-architecture-single-threaded-master-loop-for-autonomous-coding)

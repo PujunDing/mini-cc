@@ -1,3 +1,4 @@
 - [comprehensive-readme](comprehensive-readme.md) — User preference for a detailed and comprehensive README file
+- [prefers-chinese](prefers-chinese.md) — 用户使用中文交流
 - [use-plan-for-task-update](use-plan-for-task-update.md) — Reminder to update task list according to the plan
 - [weather-project](weather-project.md) — The current project is a weather-related application
